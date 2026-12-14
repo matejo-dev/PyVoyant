@@ -53,8 +53,9 @@ GOTCHAS
 DEBUG = """\
 PyVoyant (debug profile): debug a Python program with breakpoints, stepping and evaluation.
 
-This profile CAN pause the target and RUN CODE in it (evaluate, conditions, log messages,
-and showing a value calls its __repr__). It is meant for local and development use.
+This profile CAN pause the target and RUN CODE in it (evaluate, conditions, log messages;
+showing a value calls its __repr__ and property getters, an exception its __str__). It is
+meant for local and development use.
 Linux and Windows; the target needs CPython 3.10 or later (debugpy's own requirement).
 The observe tools (get_stacks, list_tasks, ...) are here too.
 
@@ -71,7 +72,7 @@ TYPICAL LOOP
    stopped. So do step_over / step_into / step_out. No separate wait after them.
 4. At a stop: get_callstack -> get_scopes(frameId) -> get_variables(variablesReference).
    Expand a variable with its own variablesReference. Prefer get_variables to evaluate:
-   evaluate RUNS code in the target.
+   get_variables runs only the target's __repr__ and getters, evaluate RUNS any code you write.
 5. get_output for the program's stdout/stderr and exit code. close_session when done: it
    kills a process this server launched and only detaches from one it attached to
    (terminate=true ends that one too). restart_debugging runs a launched program again

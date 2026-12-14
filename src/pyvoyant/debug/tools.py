@@ -699,7 +699,8 @@ def register(server: MCPServer, sessions: SessionManager, hub: Hub) -> None:
         _, debugger = debugging(sessionId)
         return await debugger.scopes(frameId)
 
-    @server.tool(annotations=_hints("Get variables", read_only=True), structured_output=False)
+    # Not read-only: showing a value runs the target's own __repr__ and property getters.
+    @server.tool(annotations=_hints("Get variables"), structured_output=False)
     @_tool
     async def get_variables(
         variablesReference: Annotated[
@@ -711,8 +712,10 @@ def register(server: MCPServer, sessions: SessionManager, hub: Hub) -> None:
     ) -> dict[str, Any]:
         """A page of { name, value, type, variablesReference }; expand a non-zero reference.
 
-        Showing a value calls the target's own __repr__. The debugger returns at most the
-        first 100 items of a collection: reach later ones with evaluate and a slice.
+        Showing a value calls the target's own __repr__, and expanding an object calls its
+        property getters: code of the target runs, and can change its state. The debugger
+        returns at most the first 100 items of a collection: reach later ones with evaluate
+        and a slice.
         """
         _, debugger = debugging(sessionId)
         found = await debugger.variables(variablesReference)
@@ -744,12 +747,17 @@ def register(server: MCPServer, sessions: SessionManager, hub: Hub) -> None:
         _, debugger = debugging(sessionId)
         return await debugger.evaluate(expression, frameId, context)
 
-    @server.tool(annotations=_hints("Get exception info", read_only=True), structured_output=False)
+    # Not read-only: the description runs the exception's own __str__.
+    @server.tool(annotations=_hints("Get exception info"), structured_output=False)
     @_tool
     async def get_exception_info(
         threadId: ThreadId = None, sessionId: SessionId = None
     ) -> dict[str, Any] | None:
-        """{ typeName, description, details? } when the thread is stopped on an exception, otherwise null."""
+        """{ typeName, description, details? } when the thread is stopped on an exception, otherwise null.
+
+        The debugger writes the description with the exception's own __str__: code of the
+        target runs.
+        """
         _, debugger = debugging(sessionId)
         return await debugger.exception_info(threadId)
 

@@ -864,16 +864,21 @@ Only one resume may be in flight per session.
 | `get_threads` `RO` | `sessionId?` | Array of `{ id, name }`: the debugger's thread ids. |
 | `get_callstack` `RO` | `threadId?`, `startFrame` (0), `levels` (20), `sessionId?` | Array of `{ id, function, file?, line? }`; `id` is the `frameId` for the tools below. |
 | `get_scopes` `RO` | `frameId`, `sessionId?` | Array of `{ name, variablesReference }`. |
-| `get_variables` `RO` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A page of `{ name, value, type, variablesReference }`. Paged by the server: debugpy ignores paging and returns at most the first 100 items of a collection. Later items are reached with `evaluate` and a slice. |
+| `get_variables` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A page of `{ name, value, type, variablesReference }`. Paged by the server: debugpy ignores paging and returns at most the first 100 items of a collection. Later items are reached with `evaluate` and a slice. |
 | `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl`), `sessionId?` | `{ result, type, variablesReference }`. **Runs code in the target.** |
-| `get_exception_info` `RO` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception, otherwise `null`. |
+| `get_exception_info` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception, otherwise `null`. |
 
 `threadId` in this profile is **the debugger's** thread id, as reported in `stop` and
 by `get_threads`. It is not the `osThreadId` of `get_stacks`; passing one for the other
 is an error result. A `frameId` or `variablesReference` is valid only until the target
 resumes; using one afterwards is an error result, enforced by the server because
-debugpy itself still answers. `get_variables` is marked read-only as in ClrVoyant,
-although showing a value calls the target's own `__repr__`.
+debugpy itself still answers. `get_variables` and `get_exception_info` are not marked
+read-only, because reading runs code of the target, which can change its state: to show
+a value debugpy calls its `__repr__`, to expand an object it calls `dir()` and reads
+every attribute, which runs property getters, and it writes an exception's description
+with its `__str__`, at each call (from debugpy's source; all three measured in
+`tests/unit/test_debug_profile.py`). The other inspection tools show only names, ids
+and locations.
 
 **Inspection, measured.**
 
@@ -956,9 +961,10 @@ the target stopped and returns the frame ids that `get_scopes`, `get_variables` 
 | No `list_methods` | `list_methods` | Python source is available to read. |
 | `remove_breakpoint` takes `id` | `bpId` | Same name as the field that returns it. |
 
-Values shown by `get_variables` and `evaluate` are rendered by the debugger, which
-calls the target's own `__repr__`: the [value rules](#values-read-from-a-target) and
-redaction are promises of the `observe` tools only.
+Values shown by `get_variables`, `evaluate` and `get_exception_info` are rendered by the
+debugger, which calls the target's own `__repr__`, property getters and `__str__`: the
+[value rules](#values-read-from-a-target) and redaction are promises of the `observe`
+tools only.
 
 ## Typical loops
 

@@ -76,8 +76,6 @@ READ_ONLY = {
     "get_threads",
     "get_callstack",
     "get_scopes",
-    "get_variables",
-    "get_exception_info",
 }
 DESTRUCTIVE = {"restart_debugging", "evaluate"}
 IDEMPOTENT = {
@@ -291,6 +289,9 @@ async def test_a_launched_program_is_inspected_stepped_run_to_its_end_and_restar
             client, "get_variables", variablesReference=shown["order"]["variablesReference"]
         )
         assert any(item["name"] == "number" and item["value"] == "0" for item in attributes["items"])
+        # Expanding it ran its property getter too.
+        assert any(item["name"] == "label" and item["value"] == "'order 0'" for item in attributes["items"])
+        assert (await call(client, "evaluate", expression="0 in GETTER_CALLS"))["result"] == "True"
 
         # A collection is paged by the server, over at most the first 100 items debugpy gives.
         outer = await call(client, "get_scopes", frameId=frames[1]["id"])
@@ -451,9 +452,13 @@ async def test_exception_breakpoints_stop_where_their_filter_says():
         stop = await call(client, "continue")
         assert stop["stop"]["line"] == marker("CAUGHT_LINE")
         assert stop["stop"]["reason"] == "Exception"
+        before = await call(client, "evaluate", expression="len(STR_CALLS)")
         caught = await call(client, "get_exception_info")
-        assert caught["typeName"] == "ValueError"
+        assert caught["typeName"] == "Declined"
         assert "caught on purpose" in caught["description"]
+        # Describing it ran the exception's own __str__, at this call and not only at the stop.
+        after = await call(client, "evaluate", expression="len(STR_CALLS)")
+        assert int(after["result"]) > int(before["result"])
 
         await call(client, "set_exception_breakpoints", filters=["uncaught"])
         stop = await call(client, "continue")

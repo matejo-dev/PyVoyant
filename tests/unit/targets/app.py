@@ -13,6 +13,8 @@ import threading
 import time
 
 REPR_CALLS = []
+GETTER_CALLS = []
+STR_CALLS = []
 TICKS = [0]
 
 
@@ -24,6 +26,17 @@ class Order:
         REPR_CALLS.append(self.number)
         return f"Order({self.number})"
 
+    @property
+    def label(self):
+        GETTER_CALLS.append(self.number)
+        return f"order {self.number}"
+
+
+class Declined(ValueError):
+    def __str__(self):
+        STR_CALLS.append(self.args)
+        return super().__str__()
+
 
 def price(order, items):
     total = sum(items)  # PRICE_LINE
@@ -32,7 +45,7 @@ def price(order, items):
 
 def caught():
     try:
-        raise ValueError("caught on purpose")  # CAUGHT_LINE
+        raise Declined("caught on purpose")  # CAUGHT_LINE
     except ValueError:
         return "handled"
 
