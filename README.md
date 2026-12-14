@@ -1,4 +1,5 @@
 # PyVoyant
+<!-- mcp-name: io.github.matejo-dev/pyvoyant -->
 
 [![CI](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml)
 
