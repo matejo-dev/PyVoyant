@@ -1,0 +1,24 @@
+# Line-ending normalization. This repo is cross-platform: developed on Windows,
+# but built/run on Linux (the pod sidecar, the Docker images, and CI).
+# Let Git decide text vs binary and store text as LF in the repository.
+* text=auto
+
+# Files executed inside Linux containers MUST be LF: a CRLF shebang or a `\r` in a
+# shell script breaks them there.
+*.sh    text eol=lf
+*.py    text eol=lf
+Dockerfile text eol=lf
+
+# Windows-side scripts stay CRLF.
+*.ps1   text eol=crlf
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+
+# Known-binary types: never apply EOL conversion and don't try to diff them.
+*.zip   binary
+*.tar.gz binary
+*.whl   binary
+*.so    binary
+*.png   binary
+*.jpg   binary
+*.ico   binary

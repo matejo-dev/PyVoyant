@@ -1,0 +1,97 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pyvoyant"
+dynamic = ["version"]
+description = "An MCP server that lets an AI coding agent diagnose a running Python process."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Matteo Panzacchi" }]
+keywords = ["mcp", "model-context-protocol", "ai-agent", "debugging", "diagnostics", "py-spy"]
+# The CPython versions listed are the ones the server's unit tests run on in CI.
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Software Development :: Debuggers",
+]
+dependencies = [
+    "mcp>=2.3,<3",
+    # The reader of thread stacks (ADR-0003). Exact: its output format is parsed.
+    "py-spy==0.4.4",
+]
+
+[project.optional-dependencies]
+# The debug profile's engine (ADR-0001: the profile is opt-in, so an observe-only
+# install does not carry the debugger). Exact: the server drives its adapter over the
+# Debug Adapter Protocol and relies on behaviour measured on this version.
+debug = ["debugpy==1.8.22"]
+dev = [
+    "pytest>=9.2,<10",
+    "coverage>=7.18",
+    "ruff>=0.8",
+    # The build backend, so that a hash-checked install of the package itself can
+    # skip build isolation (which would fetch it unchecked).
+    "hatchling>=1.27",
+    # Not used by the server: real servers the probe tests run in (their workers are
+    # forked, and wait for work in blocking calls).
+    "gunicorn>=23",
+    "celery>=5.5",
+]
+
+[project.scripts]
+pyvoyant = "pyvoyant.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/matejo-dev/PyVoyant"
+Issues = "https://github.com/matejo-dev/PyVoyant/issues"
+
+# One place for the version: the package's own __version__.
+[tool.hatch.version]
+path = "src/pyvoyant/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pyvoyant"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+addopts = "-ra --strict-markers"
+anyio_mode = "auto"
+
+[tool.coverage.run]
+source = ["pyvoyant"]
+branch = true
+# The peer launcher runs in child processes that end in an exec or os._exit: follow
+# them, and save their data first. Needs `coverage run -m pytest` (see CONTRIBUTING).
+# Coverage refuses execv on Windows, where nothing of the server ends in an exec: there
+# PYVOYANT_COVERAGE_EXEC=_exit names a patch already listed in its place.
+patch = ["subprocess", "_exit", "${PYVOYANT_COVERAGE_EXEC-execv}"]
+
+[tool.coverage.paths]
+# Each platform installs the package in its own place (an editable install: in the
+# checkout); combined, they are one source. Windows paths match too, backslashes and all.
+source = ["src/pyvoyant", "*/site-packages/pyvoyant", "*/src/pyvoyant"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95
+exclude_also = ["if __name__ == .__main__.:"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
