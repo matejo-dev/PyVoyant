@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to PyVoyant are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project is pre-1.0:
+minor versions may contain breaking changes, and they are listed first.
+
+To release: set `__version__` in `src/pyvoyant/__init__.py` and move the entries below
+`[Unreleased]` under the new version, through a pull request; once merged, tag the merge
+commit with the same version (`v<version>`). The release workflow fails if the tag
+differs from `__version__` (see `.github/workflows/release.yml`).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- **`list_tasks` can group tasks by stack and filter them by function**, so that a service
+  with hundreds of asyncio tasks fits one read. `groupBy: "stack"` returns one item per
+  distinct coroutine stack, with a count and up to five sample task ids; `function` keeps
+  the tasks with a frame of that function. The whole read is filtered and grouped before
+  it is paged, and `tasksRead`, `tasksMatched` and `tasksInPage` say what a page covers.
+  Without the new parameters the result is unchanged. On a service with 306 tasks the
+  grouped result was 2,184 bytes, against 241,801 ungrouped (measured through the server,
+  see the contract). ([#11](https://github.com/matejo-dev/PyVoyant/issues/11))
+
+### Changed
+
+- **`get_variables` and `get_exception_info` are no longer marked read-only** (`debug`
+  profile). Reading through debugpy runs the target's code: `__repr__`, property getters
+  when an object is expanded, `str()` of the exception. They are now non-read-only,
+  non-destructive and non-idempotent: a client that asks before running tools that are not
+  read-only now asks for these two as well. The behaviour does not change.
+- **The `observe` playbook says what one read proves, and what it cannot**: a read shows
+  where a thread or task is, not for how long; `awaitedBy` says who waits for a task, not
+  what the task waits for (two tasks deadlocked on each other's locks show no link); no
+  captures means no capture was returned, not that the line did not run. The contract
+  states the same, and which moment a result refers to.
+  ([#10](https://github.com/matejo-dev/PyVoyant/issues/10))
+
+### Fixed
+
+- **`set_probe` checks a refused `probes` capability again.** A refusal recorded at
+  `attach` for a reason that had passed since (the helper did not answer, say) kept
+  refusing every `set_probe` with that old reason until `session_status` was called. Now
+  a probe is set once the reason has passed, and a refusal carries the reason true now.
+  ([#12](https://github.com/matejo-dev/PyVoyant/issues/12))
+
+## [0.1.1] - 2026-12-14
+
+### Added
+
+- The packaged README names the server's entry in the official MCP registry
+  (`mcp-name: io.github.matejo-dev/pyvoyant`), which the registry needs to verify the
+  package. No code changes.
+
+## [0.1.0] - 2026-12-14
+
+First release on PyPI: `pip install pyvoyant` (observe profile) or
+`pip install "pyvoyant[debug]"` (debug profile).
+
+[Unreleased]: https://github.com/matejo-dev/PyVoyant/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/matejo-dev/PyVoyant/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/matejo-dev/PyVoyant/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/matejo-dev/PyVoyant/releases/tag/v0.1.0
