@@ -40,8 +40,9 @@ processes are returned only when the server is started with `--allow-command-lin
 
 The `debug` profile, started only with `--profile debug`, is different on purpose: it
 **suspends the target and runs code in it** (debugpy's debugger is loaded into the
-process, and `evaluate` executes arbitrary expressions there). Its values are **not
-redacted**. A program it launches inherits the server's environment, plus the variables
+process, `evaluate` executes arbitrary expressions there, and reading a value or an
+exception runs the target's own `__repr__`, property getters or `__str__`). Its values
+are **not redacted**. A program it launches inherits the server's environment, plus the variables
 the caller passes. It attaches only to a process of the server's own user, in the
 server's own container (same mount and network namespace and root), running a
 `python` executable. debugpy's adapter runs as a child of the server and talks to it
