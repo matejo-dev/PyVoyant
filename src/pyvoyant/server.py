@@ -6,7 +6,7 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -20,7 +20,7 @@ from pyvoyant.probes import MAX_WAIT_MS, ProbeManager
 from pyvoyant.procfs import ProcFs
 from pyvoyant.sessions import SessionManager
 from pyvoyant.stacks import StackReader
-from pyvoyant.tasks import TaskReader
+from pyvoyant.tasks import TaskReader, group_by_stack, has_function
 from pyvoyant.values import Redactor
 
 RESULT_LIMIT_BYTES = 256 * 1024
@@ -275,8 +275,24 @@ def build_server(
     @server.tool(annotations=_hints("List asyncio tasks", read_only=True), structured_output=False)
     @_tool
     async def list_tasks(
-        max: Annotated[int, Field(description="Tasks per page (1-1000).")] = 500,
-        offset: Annotated[int, Field(description="Position of the first task, within this read.")] = 0,
+        max: Annotated[int, Field(description="Tasks per page (1-1000); groups with groupBy.")] = 500,
+        offset: Annotated[
+            int, Field(description="Position of the first task or group, within this read.")
+        ] = 0,
+        groupBy: Annotated[
+            Literal["stack"] | None,
+            Field(
+                description="stack: one item per distinct coroutineStack, with count and sample "
+                "taskIds, largest group first. For hundreds of tasks."
+            ),
+        ] = None,
+        function: Annotated[
+            str | None,
+            Field(
+                description="Only the tasks with a frame of this function in their coroutineStack: "
+                "its name as listed (Lock.acquire) or its last part (acquire). With or without groupBy."
+            ),
+        ] = None,
         sessionId: SessionId = None,
     ) -> dict[str, Any]:
         """Reads the target's asyncio tasks from its memory, without stopping it. CPython 3.14+.
@@ -287,11 +303,29 @@ def build_server(
         on the MAIN thread is seen: an empty list does not mean the process has no tasks
         on other threads' loops. Each call is a new read (`readAt`); a taskId identifies
         a task within one read only.
+
+        groupBy and function apply to the whole read before it is paged, so counts are
+        exact for that read; tasksRead, tasksMatched and tasksInPage say what the page
+        covers. Tasks of one group can wait for different things (two different locks).
+        A group has no id: the same stack in two reads is a count, not the same tasks.
         """
         check_range(max, offset)
+        if function is not None:
+            _check_text("function", function, 300)
         session = sessions.running(sessionId)
         found = await tasks.read(session.pid, session.start_ticks, session.python_version)
-        result = _fit(page(found, max, offset), offset, "this task cannot be returned")
+        # Filter, then group, then order, then page, then cut to the result limit.
+        matched = found if function is None else [task for task in found if has_function(task, function)]
+        items = group_by_stack(matched) if groupBy == "stack" else matched
+        result = page(items, max, offset)
+        if function is not None or groupBy is not None:
+            result["tasksRead"] = len(found)
+        if function is not None:
+            result["tasksMatched"] = len(matched)
+        narrow = "this group cannot be returned" if groupBy else "this task cannot be returned"
+        result = _fit(result, offset, narrow)
+        if groupBy is not None:
+            result["tasksInPage"] = sum(group["count"] for group in result["items"])
         result["readAt"] = _now()
         return result
 

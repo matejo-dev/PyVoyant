@@ -24,7 +24,7 @@ Linux, and Windows for the processes of the server's own user (see below). The
 |---|---|
 | `list_processes`, `attach` | Find a Python process and open a session; the session says what this server can do with that target, and why not. |
 | `get_stacks` | Every thread's Python stack, optionally with arguments and local variables, read from the target's memory with [py-spy](https://github.com/benfred/py-spy) in its non-stopping mode. Values whose names look like secrets are replaced; that is best-effort and by name only. |
-| `list_tasks` | CPython 3.14+: the asyncio tasks of the main thread's event loop, their coroutines and which task waits for which, read with CPython's own reader. Works while the loop is blocked. |
+| `list_tasks` | CPython 3.14+: the asyncio tasks of the main thread's event loop, their coroutines and which task waits for which, read with CPython's own reader. Works while the loop is blocked. For hundreds of tasks, one item per distinct stack, with a count. |
 | `set_probe`, `get_captures`, `list_probes`, `remove_probe` | CPython 3.14+: capture the local variables and the stack just before a chosen line runs, without stopping any thread, at most once per interval and until a count or a time limit, both enforced inside the target. The probe is injected with `sys.remote_exec`; values are rendered without calling any of their methods, and names that look like secrets are replaced. |
 | `list_sessions`, `session_status`, `close_session`, `get_instructions` | Housekeeping. Closing a session never ends the process. |
 

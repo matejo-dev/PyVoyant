@@ -18,7 +18,10 @@ TYPICAL LOOP
    list_tasks (CPython 3.14+) -> every asyncio task of the main thread's event loop,
    its coroutines and who waits for it (loops on other threads are not seen). With
    the loop blocked it still answers; get_stacks then shows, on the loop's thread
-   (same osThreadId), the coroutine that blocks it.
+   (same osThreadId), the coroutine that blocks it. Hundreds of tasks: groupBy="stack"
+   gives one item per distinct coroutineStack, with count and samples; function=<name>
+   keeps the tasks with a frame of that function. One group can wait on different
+   things (two locks), and a group has no id across reads.
 3. Not stuck but wrong (CPython 3.14+, `probes` capability): set_probe(file,
    content=<source text of the line>) captures locals and stack just BEFORE that line
    runs, at most once per intervalMs, until maxCaptures or expiresAt. Then

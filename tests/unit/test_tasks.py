@@ -17,6 +17,8 @@ from pyvoyant.tasks import (
     NO_READER,
     SCRIPT,
     TaskReader,
+    _parse,
+    group_by_stack,
     run_reader,
 )
 from pyvoyant.values import CUT_MARK, MAX_TEXT
@@ -240,15 +242,15 @@ asyncio.run(main())
 """
 
 
-async def read_live(program: str, ready) -> list[dict]:
+async def read_live(program: str, ready, *arguments: str) -> list[dict]:
     """Runs program and reads its tasks as the server does, until ready(tasks) holds."""
     import asyncio
 
-    from pyvoyant.tasks import _parse
-
     if sys.version_info < (3, 14):
         pytest.skip("needs CPython 3.14 to run the reader")
-    child = await asyncio.create_subprocess_exec(sys._base_executable, "-c", program)  # not a venv launcher
+    child = await asyncio.create_subprocess_exec(
+        sys._base_executable, "-c", program, *arguments
+    )  # not a venv launcher
     try:
         for _ in range(50):
             await asyncio.sleep(0.1)
@@ -331,6 +333,113 @@ async def test_two_tasks_deadlocked_on_each_others_locks_show_no_edge_between_th
     assert second["taskId"] not in first["awaitedBy"]
     # Both are awaited by the same waiter (gather's future), and by nothing else.
     assert first["awaitedBy"] == second["awaitedBy"] and len(first["awaitedBy"]) == 1
+
+
+def _row(task_id, frames, name=None, thread=11, waiters=()):
+    return [thread, task_id, name, frames, list(waiters)]
+
+
+def test_the_grouping_key_is_the_frames_only_and_a_cut_stack_is_a_group_of_its_own():
+    frames = [["wait", "/srv/a.py", 3]]
+    rows = [
+        _row(3, frames, name="Task-3", waiters=[1]),
+        _row(2, frames, name="other", thread=12, waiters=[9]),
+        _row(1, frames),  # no name
+        _row(4, [["wait", "/srv/a.py", 4]]),  # another line is another stack
+        _row(5, [["wait", "/srv/a.py", 3]] * (MAX_STACK + 1)),
+        _row(6, [["wait", "/srv/a.py", 3]] * MAX_STACK),  # the same first 50 frames, not cut
+    ]
+    groups = group_by_stack(_parse(json.dumps(rows)))
+    # Ties are ordered by the stack, frame by frame (line 3 before line 4), a cut one last.
+    assert [(g["count"], len(g["coroutineStack"]), g.get("coroutineStackTruncated")) for g in groups] == [
+        (3, 1, None),
+        (1, MAX_STACK, None),
+        (1, MAX_STACK, True),
+        (1, 1, None),
+    ]
+    assert groups[0]["samples"] == [
+        {"taskId": "0x1"},
+        {"taskId": "0x2", "name": "other"},
+        {"taskId": "0x3", "name": "Task-3"},
+    ]
+    assert set(groups[0]) == {"count", "coroutineStack", "samples"}  # no waiters, thread or id of its own
+
+
+def test_the_order_of_groups_does_not_depend_on_the_order_of_the_reader():
+    rows = [_row(i, [[f"f{i % 4}", "/srv/a.py", 1]]) for i in range(1, 13)]
+    rows += [_row(100, [["lone", "/srv/a.py", 1]]), _row(101, [["alone", "/srv/a.py", 1]])]
+    forward = group_by_stack(_parse(json.dumps(rows)))
+    assert group_by_stack(_parse(json.dumps(rows[::-1]))) == forward
+    assert [(g["count"], g["coroutineStack"][0]["function"]) for g in forward] == [
+        (3, "f0"),
+        (3, "f1"),
+        (3, "f2"),
+        (3, "f3"),
+        (1, "alone"),
+        (1, "lone"),
+    ]
+
+
+SERVICE = """\
+import asyncio, sys
+
+async def level(n, wait):
+    if n:
+        return await level(n - 1, wait)
+    return await wait()
+
+async def request(i, queue):
+    await level(8, queue.get)
+
+async def holder(first, second, started):
+    async with first:
+        started.set()
+        await asyncio.sleep(0.2)
+        async with second:
+            pass
+
+async def bare(future):
+    await future
+
+async def sleeper():
+    await asyncio.sleep(3600)
+
+async def main():
+    n = int(sys.argv[1])
+    queue = asyncio.Queue()
+    l1, l2 = asyncio.Lock(), asyncio.Lock()
+    e1, e2 = asyncio.Event(), asyncio.Event()
+    tasks = [asyncio.create_task(request(i, queue), name=f"request-{i}") for i in range(n)]
+    tasks.append(asyncio.create_task(holder(l1, l2, e1), name="lock-A"))
+    tasks.append(asyncio.create_task(holder(l2, l1, e2), name="lock-B"))
+    tasks.append(asyncio.create_task(bare(asyncio.get_running_loop().create_future()), name="bare-future"))
+    tasks.append(asyncio.create_task(sleeper(), name="sleeper"))
+    await asyncio.sleep(1)
+    print("ready", flush=True)
+    await asyncio.gather(*tasks)
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.parametrize("requests", [300, 2000])
+async def test_a_live_service_with_hundreds_of_tasks_reads_as_six_groups(requests):
+    # The scenario of the grouped view: requests waiting on one queue through nine
+    # coroutines, two tasks deadlocked on each other's locks, a task awaiting a bare
+    # future, a sleeper, the main task and the future gather creates. That future has an
+    # entry of its own from CPython 3.14.11 on: before, five groups (seen on 3.14.10).
+    singles = 4 if sys.version_info >= (3, 14, 11) else 3
+
+    def ready(tasks):
+        locked = [t for t in tasks if t.get("name") in ("lock-A", "lock-B")]
+        return len(tasks) == requests + 2 + singles and all(_innermost(t) == "Lock.acquire" for t in locked)
+
+    listed = await read_live(SERVICE, ready, str(requests))
+    groups = group_by_stack(listed)
+    assert [group["count"] for group in groups] == [requests, 2] + [1] * singles
+    waiting = groups[0]["coroutineStack"]
+    assert [frame["function"] for frame in waiting] == ["Queue.get"] + ["level"] * 9 + ["request"]
+    assert {sample["name"] for sample in groups[1]["samples"]} == {"lock-A", "lock-B"}
 
 
 async def test_the_capability_check_reads_only_the_number_of_tasks(tasks, task_helper):
