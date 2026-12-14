@@ -2,6 +2,8 @@
 <!-- mcp-name: io.github.matejo-dev/pyvoyant -->
 
 [![CI](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/matejo-dev/PyVoyant/blob/main/LICENSE)
+[![matejo-dev/PyVoyant MCP server](https://glama.ai/mcp/servers/matejo-dev/PyVoyant/badges/score.svg)](https://glama.ai/mcp/servers/matejo-dev/PyVoyant)
 
 **Status: pre-alpha.** Its `observe` profile
 reads the thread stacks and the asyncio tasks of a running or stuck Python process, and
