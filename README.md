@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml)
 
-**Status: pre-alpha, not published to PyPI.** Its `observe` profile
+**Status: pre-alpha.** Its `observe` profile
 reads the thread stacks and the asyncio tasks of a running or stuck Python process, and
 places line probes in CPython 3.14 processes. Its `debug` profile is an interactive
 debugger. Both are described in the [tool contract](https://github.com/matejo-dev/PyVoyant/blob/main/docs/tool-contract.md).
@@ -66,14 +66,19 @@ who else can reach it. What else differs is in the
 [tool contract](https://github.com/matejo-dev/PyVoyant/blob/main/docs/tool-contract.md#windows).
 
 ```sh
-# from a clone of this repository; the server's dependencies are checked against their hashes
-# (building the package itself fetches its build backend, hatchling, without one)
-pip install --require-hashes -r requirements.txt
-pip install --no-deps .
+pip install pyvoyant            # the observe profile
 pyvoyant --help
-# the debug profile also needs debugpy, checked the same way
-pip install --require-hashes -r requirements-debug.txt
-pyvoyant --profile debug   # add --allow-auto-attach to debug child processes (see SECURITY.md)
+pip install "pyvoyant[debug]"   # the debug profile also needs debugpy
+pyvoyant --profile debug        # add --allow-auto-attach to debug child processes (see SECURITY.md)
+```
+
+To install with every dependency checked against its hash instead, from a clone of
+this repository (building the package itself fetches its build backend, hatchling,
+without one):
+
+```sh
+pip install --require-hashes -r requirements.txt        # or requirements-debug.txt
+pip install --no-deps .
 ```
 
 `pyvoyant` speaks MCP on stdin/stdout; register it in your MCP client as a stdio server.
