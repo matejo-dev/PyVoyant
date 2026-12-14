@@ -322,3 +322,117 @@ async def test_list_tasks_checks_its_range_and_the_session(client):
     assert "attach(pid)" in await error(client, "list_tasks")
     await call(client, "attach", pid=7)
     assert "must be" in await error(client, "list_tasks", max=0)
+
+
+# A service at the moment it is diagnosed, as the reader returns it: requests waiting on one
+# queue, two tasks deadlocked on each other's locks, and a few one-off tasks.
+QUEUE = [["Queue.get", "/usr/lib/asyncio/queues.py", 186]] + [["level", "/srv/app.py", 5]] * 3
+LOCK = [
+    ["Lock.acquire", "/usr/lib/asyncio/locks.py", 113],
+    ["_ContextManagerMixin.__aenter__", "/usr/lib/asyncio/locks.py", 14],
+    ["holder", "/srv/app.py", 13],
+]
+SERVICE_ROWS = (
+    [[11, 1000, "Task-1", [["main", "/srv/app.py", 30]], []]]
+    + [[11, 9000 - i, f"request-{i}", QUEUE, [1000]] for i in range(7)]
+    + [[11, 5000, "lock-B", LOCK, [1000]], [11, 4000, "lock-A", LOCK, [1000]]]
+    + [
+        [
+            11,
+            6000,
+            "sleeper",
+            [["sleep", "/usr/lib/asyncio/tasks.py", 702], ["sleeper", "/srv/app.py", 20]],
+            [1000],
+        ]
+    ]
+)
+
+
+@pytest.fixture
+async def service(client, py_spy, task_helper):
+    py_spy.text = "Python v3.14.11 (/usr/local/bin/python3.14)\n"
+    task_helper.rows = SERVICE_ROWS
+    await call(client, "attach", pid=7)
+    return client
+
+
+async def test_without_the_new_parameters_list_tasks_returns_what_it_always_did(service):
+    result = await call(service, "list_tasks")
+    assert set(result) == {"items", "total", "truncated", "readAt"}
+    assert len(result["items"]) == result["total"] == 11
+
+
+async def test_grouped_tasks_are_counted_over_the_whole_read_largest_group_first(service):
+    result = await call(service, "list_tasks", groupBy="stack")
+    assert [group["count"] for group in result["items"]] == [7, 2, 1, 1]
+    assert (result["total"], result["truncated"]) == (4, False)
+    assert (result["tasksRead"], result["tasksInPage"]) == (11, 11)
+    assert "tasksMatched" not in result  # no filter
+    requests, locks = result["items"][:2]
+    assert requests["coroutineStack"][0] == {
+        "function": "Queue.get",
+        "file": "/usr/lib/asyncio/queues.py",
+        "line": 186,
+    }
+    # Samples: the lowest task ids, at most five, with their names.
+    assert requests["samples"] == [{"taskId": hex(9000 - i), "name": f"request-{i}"} for i in (6, 5, 4, 3, 2)]
+    # The deadlocked pair is one group: the same stack is not the same wait.
+    assert locks["samples"] == [{"taskId": "0xfa0", "name": "lock-A"}, {"taskId": "0x1388", "name": "lock-B"}]
+    # Ties (1 and 1) are ordered by the stack, not by the order of the reader.
+    assert [group["coroutineStack"][0]["function"] for group in result["items"][2:]] == ["main", "sleep"]
+
+
+async def test_the_function_filter_keeps_the_tasks_with_a_frame_of_that_function(service):
+    alone = await call(service, "list_tasks", function="holder")
+    assert [task["name"] for task in alone["items"]] == ["lock-B", "lock-A"]  # tasks, in the reader's order
+    assert (alone["total"], alone["tasksRead"], alone["tasksMatched"]) == (2, 11, 2)
+    # The last part of a listed name matches too; part of a word does not.
+    assert (await call(service, "list_tasks", function="acquire"))["tasksMatched"] == 2
+    assert (await call(service, "list_tasks", function="Lock.acquire"))["tasksMatched"] == 2
+    assert (await call(service, "list_tasks", function="quire"))["items"] == []
+    # Filter, then group: the counts are of the matching tasks.
+    grouped = await call(service, "list_tasks", function="level", groupBy="stack")
+    assert [group["count"] for group in grouped["items"]] == [7]
+    assert (grouped["tasksRead"], grouped["tasksMatched"], grouped["tasksInPage"]) == (11, 7, 7)
+    # An awaitedBy can name a task the filter left out (main, here).
+    assert alone["items"][0]["awaitedBy"] == ["0x3e8"]
+
+
+async def test_a_page_of_groups_says_how_much_of_the_read_it_covers(service, task_helper):
+    first = await call(service, "list_tasks", groupBy="stack", max=1)
+    assert [group["count"] for group in first["items"]] == [7]
+    assert (first["total"], first["truncated"], first["nextOffset"]) == (4, True, 1)
+    assert (first["tasksRead"], first["tasksInPage"]) == (11, 7)
+    rest = await call(service, "list_tasks", groupBy="stack", offset=1)
+    assert [group["count"] for group in rest["items"]] == [2, 1, 1]
+    assert (rest["truncated"], rest["tasksInPage"]) == (False, 4)
+    # With the filter alone, max and offset count the matching tasks.
+    page = await call(service, "list_tasks", function="level", max=3, offset=3)
+    assert ([t["name"] for t in page["items"]], page["nextOffset"]) == (
+        ["request-3", "request-4", "request-5"],
+        6,
+    )
+
+
+async def test_groups_are_cut_whole_at_the_result_limit_and_the_page_says_so(client, py_spy, task_helper):
+    py_spy.text = "Python v3.14.11 (/usr/local/bin/python3.14)\n"
+    # 400 distinct stacks of 50 long frames each: about 1 MiB of groups.
+    long = "/srv/" + "x" * 280
+    task_helper.rows = [
+        [11, 1000 + i, None, [[f"f{i}", long, n + 1] for n in range(50)], []] for i in range(400)
+    ]
+    await call(client, "attach", pid=7)
+    result = await client.call_tool("list_tasks", {"groupBy": "stack"})
+    assert len(result.content[0].text.encode()) <= RESULT_LIMIT_BYTES
+    found = json.loads(result.content[0].text)
+    kept = len(found["items"])
+    assert 0 < kept < 400
+    assert (found["total"], found["truncated"], found["nextOffset"]) == (400, True, kept)
+    assert (found["tasksRead"], found["tasksInPage"]) == (400, kept)
+    assert all(len(group["coroutineStack"]) == 50 for group in found["items"])
+    assert "samples" in found["items"][-1]  # the last group is whole
+
+
+async def test_list_tasks_refuses_an_unknown_grouping_and_an_empty_function(service):
+    assert "stack" in await error(service, "list_tasks", groupBy="name")
+    assert "function must be" in await error(service, "list_tasks", function="")

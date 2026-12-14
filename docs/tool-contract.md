@@ -312,7 +312,7 @@ thread).
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
 | `get_stacks` `RO` | `locals` (false), `thread?` (name or `osThreadId`), `maxFrames` (50; 20 with `locals`), `max` (200), `offset` (0), `sessionId?` | A page of threads `{ osThreadId?, name?, idle?, holdsGil, frames[], framesTruncated? }` plus `readAt`. Each frame is `{ function, file, line, locals?, localsTruncated? }`, innermost first. With `locals`, a frame carries its arguments and local variables, in the reader's order, as `{ name, value, argument? }` under the [value rules](#values-read-from-a-target). `idle` is absent when `osThreadId` is (see [Targets and sessions](#targets-and-sessions-both-profiles)). |
-| `list_tasks` `RO` | `max` (500), `offset` (0), `sessionId?` | A page of asyncio tasks `{ taskId, name?, osThreadId?, coroutineStack[], coroutineStackTruncated?, awaitedBy[], awaitedByTruncated? }` plus `readAt`. `taskId` is a hexadecimal string. `coroutineStack` is the task's own chain of coroutines (`{ function, file, line }`, innermost first, at most 50); `awaitedBy` lists the `taskId` of whatever waits for this one (at most 1000): a task or, from CPython 3.14.11, the future that `gather` creates, which has an entry of its own (named `Future-<taskId>`, with an empty `coroutineStack`) awaited by the task that called `gather`. **Only the tasks of the event loop on the main thread** are listed (see below). The graph can be rebuilt from one page, not across pages; it is not always a tree (cycles are possible: two tasks awaiting each other are each listed as awaited by the other; a waiter that is a bare future with no entry of its own was not seen with `gather` (`tests/integration`), `shield` or `wait_for`, and stays **to verify**: `tests/unit/test_tasks.py`). A target that never imported asyncio has no tasks: the page is empty. CPython 3.14+. |
+| `list_tasks` `RO` | `max` (500), `offset` (0), `groupBy?` (`"stack"`), `function?`, `sessionId?` | A page of asyncio tasks `{ taskId, name?, osThreadId?, coroutineStack[], coroutineStackTruncated?, awaitedBy[], awaitedByTruncated? }` plus `readAt`. `taskId` is a hexadecimal string. `coroutineStack` is the task's own chain of coroutines (`{ function, file, line }`, innermost first, at most 50); `awaitedBy` lists the `taskId` of whatever waits for this one (at most 1000): a task or, from CPython 3.14.11, the future that `gather` creates, which has an entry of its own (named `Future-<taskId>`, with an empty `coroutineStack`) awaited by the task that called `gather`. **Only the tasks of the event loop on the main thread** are listed (see below). The graph can be rebuilt from one page, not across pages; it is not always a tree (cycles are possible: two tasks awaiting each other are each listed as awaited by the other; a waiter that is a bare future with no entry of its own was not seen with `gather` (`tests/integration`), `shield` or `wait_for`, and stays **to verify**: `tests/unit/test_tasks.py`). A target that never imported asyncio has no tasks: the page is empty. With `groupBy` or `function`, see [Grouped view and filter](#grouped-view-and-filter-list_tasks). CPython 3.14+. |
 
 - Because the target is not stopped, a thread that is running can be read mid-change:
   a frame can be missing or stale, and a read can fail and is then retried. On the hung
@@ -416,6 +416,55 @@ running test code in place of the reader, for a non-root target and for a root o
   `CAP_DAC_READ_SEARCH` (`open_by_handle_at`). Neither is in Docker's default set, and
   the helper holds them only if its target does, in which case the target can leave its
   own container without the helper.
+
+### Grouped view and filter (`list_tasks`)
+
+A service at the moment it is diagnosed often has hundreds of tasks, most of them alike.
+`list_tasks` asks the same question at another grain; without `groupBy` and `function`
+its result is unchanged.
+
+- `function` keeps the tasks with a frame of that function in their `coroutineStack`:
+  its name as listed (`Lock.acquire`) or the last part of it (`acquire`).
+- `groupBy: "stack"` returns one item per distinct `coroutineStack`:
+  `{ count, coroutineStack[], coroutineStackTruncated?, samples[] }`, where `samples` is
+  at most 5 `{ taskId, name? }`, the lowest task ids of the group. The key is the frames
+  only (`function`, `file`, `line` of each) and whether the stack was cut, never
+  `taskId`, `name`, `osThreadId` or `awaitedBy`, which differ per task. Tasks that differ
+  only beyond the 50th frame fall in one group, marked `coroutineStackTruncated`.
+- **Aggregated before paging.** The server holds the whole read before it pages: it
+  filters, then groups, then orders, then pages, then cuts at the result limit. A count
+  is therefore exact for its read, whatever the page shows. With `groupBy`, `max` and
+  `offset` count groups and the 256 KiB cut falls on a whole group; with `function` alone
+  they count matching tasks.
+- **Coverage is stated.** `tasksRead` (the tasks of the read), `tasksMatched` (with
+  `function`), `total` (the groups, or the matching tasks) and, with `groupBy`,
+  `tasksInPage` (the tasks the returned groups cover). A page that does not hold every
+  group has `truncated` and `nextOffset`, and `tasksInPage` lower than what was read or
+  matched: what is shown is not the whole distribution. The next page is a new read.
+- **Order.** Largest group first; ties by the stack itself, frame by frame, never by the
+  order the reader returned (`tests/unit/test_tasks.py`). A rare group, often the one
+  that matters, is the first to be cut: `function` reaches it, and the coverage fields
+  show that something was cut.
+- **The same stack is not the same wait.** Tasks of one group can wait for different
+  resources: the two tasks deadlocked on each other's locks above fall in one group.
+- **No identity across reads.** A sample `taskId` is a `taskId`: valid within its read.
+  A group has no id. The counts of one stack in two reads can be compared as counts;
+  nothing says they are the same tasks.
+- With `function`, an `awaitedBy` can name a task the filter left out, as it can name
+  one on another page.
+- Grouping shrinks what the client receives, not what is read: the reader still reads
+  every task.
+
+Measured through the server (CPython 3.14.11 server and target, Linux in Docker on
+x86-64, three reads each, all equal) on the service program of
+`tests/unit/test_tasks.py`: requests waiting on one queue through nine coroutines, two
+tasks deadlocked on each other's locks, a task awaiting a bare future, a sleeper, the
+main task and the future `gather` creates. With 300 requests (306 tasks) the ungrouped
+result was 241,801 bytes in one page, and the grouped one 2,184 bytes: 6 groups of 300,
+2, 1, 1, 1 and 1. With 2000 requests (2006 tasks) the ungrouped page held 327 tasks in
+261,275 bytes and was truncated, and the grouped result was 2,199 bytes, the same 6
+groups with 2000 first. The test reads that program live with 300 and 2000 requests and
+checks the six groups.
 
 ## Observe: line probes
 

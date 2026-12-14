@@ -159,6 +159,44 @@ class TaskReader:
         )
 
 
+MAX_SAMPLES = 5
+
+
+def has_function(task: dict[str, Any], function: str) -> bool:
+    """Whether a frame of the task's coroutine stack is that function: its name as listed
+    (`Lock.acquire`), or the last part of it (`acquire`)."""
+    return any(
+        frame["function"] == function or frame["function"].endswith("." + function)
+        for frame in task["coroutineStack"]
+    )
+
+
+def group_by_stack(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One item per distinct coroutine stack of one read, largest group first.
+
+    The key is the frames only (function, file, line) and whether the stack was cut: a
+    task's id, name, thread and waiters differ per task and would leave every group at
+    one. Ties are ordered by the stack itself, so that the order never depends on the
+    order the reader returned. Samples are the lowest task ids of the group.
+    """
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for task in tasks:
+        frames = tuple((f["function"], f["file"], f["line"]) for f in task["coroutineStack"])
+        groups.setdefault((frames, bool(task.get("coroutineStackTruncated"))), []).append(task)
+    items = []
+    for (_, truncated), members in sorted(groups.items(), key=lambda group: (-len(group[1]), group[0])):
+        group: dict[str, Any] = {"count": len(members), "coroutineStack": members[0]["coroutineStack"]}
+        if truncated:
+            group["coroutineStackTruncated"] = True
+        samples = sorted(members, key=lambda task: int(task["taskId"], 16))[:MAX_SAMPLES]
+        group["samples"] = [
+            {"taskId": task["taskId"], **({"name": task["name"]} if "name" in task else {})}
+            for task in samples
+        ]
+        items.append(group)
+    return items
+
+
 def _text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         raise ValueError
