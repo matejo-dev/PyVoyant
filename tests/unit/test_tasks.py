@@ -240,15 +240,15 @@ asyncio.run(main())
 """
 
 
-async def test_a_live_graph_with_a_cycle_is_listed_and_every_waiter_has_an_entry():
+async def read_live(program: str, ready) -> list[dict]:
+    """Runs program and reads its tasks as the server does, until ready(tasks) holds."""
     import asyncio
-    import sys
 
     from pyvoyant.tasks import _parse
 
     if sys.version_info < (3, 14):
         pytest.skip("needs CPython 3.14 to run the reader")
-    child = await asyncio.create_subprocess_exec(sys._base_executable, "-c", GRAPH)  # not a venv launcher
+    child = await asyncio.create_subprocess_exec(sys._base_executable, "-c", program)  # not a venv launcher
     try:
         for _ in range(50):
             await asyncio.sleep(0.1)
@@ -264,18 +264,73 @@ async def test_a_live_graph_with_a_cycle_is_listed_and_every_waiter_has_an_entry
             )
             out, _ = await asyncio.wait_for(reader.communicate(), 60)
             listed = _parse(out.decode()) if reader.returncode == 0 else []
-            if len(listed) == 7:  # main, A, B, shielded, waited, wait_for's own task, the gathered leaf
+            if ready(listed):
                 break
-        by_name = {task.get("name"): task for task in listed}
-        # Two tasks awaiting each other: each is listed as awaited by the other.
-        assert by_name["A"]["awaitedBy"] == [by_name["B"]["taskId"]]
-        assert by_name["B"]["awaitedBy"] == [by_name["A"]["taskId"]]
-        # shield, wait_for and gather leave no waiter without an entry of its own.
-        ids = {task["taskId"] for task in listed}
-        assert all(set(task["awaitedBy"]) <= ids for task in listed), listed
+        return listed
     finally:
         child.kill()
         await child.wait()
+
+
+async def test_a_live_graph_with_a_cycle_is_listed_and_every_waiter_has_an_entry():
+    # main, A, B, shielded, waited, wait_for's own task, the gathered leaf
+    listed = await read_live(GRAPH, lambda tasks: len(tasks) == 7)
+    by_name = {task.get("name"): task for task in listed}
+    # Two tasks awaiting each other: each is listed as awaited by the other.
+    assert by_name["A"]["awaitedBy"] == [by_name["B"]["taskId"]]
+    assert by_name["B"]["awaitedBy"] == [by_name["A"]["taskId"]]
+    # shield, wait_for and gather leave no waiter without an entry of its own.
+    ids = {task["taskId"] for task in listed}
+    assert all(set(task["awaitedBy"]) <= ids for task in listed), listed
+
+
+LOCKS = """\
+import asyncio
+
+
+async def holder(first, second):
+    async with first:
+        await asyncio.sleep(0.2)
+        async with second:
+            pass
+
+
+async def main():
+    one, two = asyncio.Lock(), asyncio.Lock()
+    await asyncio.gather(
+        asyncio.create_task(holder(one, two), name="lock-A"),
+        asyncio.create_task(holder(two, one), name="lock-B"),
+    )
+
+
+asyncio.run(main())
+"""
+
+
+def _innermost(task: dict) -> str | None:
+    return task["coroutineStack"][0]["function"] if task["coroutineStack"] else None
+
+
+async def test_two_tasks_deadlocked_on_each_others_locks_show_no_edge_between_them():
+    # What the contract says of awaitedBy: who waits for a task, not what a task waits for.
+    # A wait for a lock has no edge, so this deadlock is not a cycle in the graph.
+    def ready(tasks):
+        named = [t for t in tasks if t.get("name") in ("lock-A", "lock-B")]
+        return len(named) == 2 and all(_innermost(t) == "Lock.acquire" for t in named)
+
+    listed = await read_live(LOCKS, ready)
+    by_name = {task.get("name"): task for task in listed}
+    first, second = by_name["lock-A"], by_name["lock-B"]
+    for task in (first, second):
+        assert [frame["function"] for frame in task["coroutineStack"]] == [
+            "Lock.acquire",
+            "_ContextManagerMixin.__aenter__",
+            "holder",
+        ]
+    assert first["taskId"] not in second["awaitedBy"]
+    assert second["taskId"] not in first["awaitedBy"]
+    # Both are awaited by the same waiter (gather's future), and by nothing else.
+    assert first["awaitedBy"] == second["awaitedBy"] and len(first["awaitedBy"]) == 1
 
 
 async def test_the_capability_check_reads_only_the_number_of_tasks(tasks, task_helper):

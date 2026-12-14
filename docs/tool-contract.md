@@ -131,6 +131,16 @@ when `truncated` is true. `total` is omitted when it cannot be counted.
 `get_stacks` and `list_tasks` read a process that keeps running: **each call is a new
 read**, returned with its `readAt` time, and an offset is a position in that read only.
 Their default `max` is sized so that one call normally returns everything.
+
+**Which moment a result refers to.** `readAt` is taken when the read ends, on the
+server's clock (UTC), in whole seconds. A read is a window, not an instant: the target
+runs while it is read, and `get_stacks`' reader, py-spy 0.4.4 in its non-stopping mode,
+reads the threads one after another (from its source, `PythonSpy::_get_stack_traces`;
+not measured). A read shows where each thread or task was during that window, **not for
+how long**: two reads with the same frames are consistent with a thread or task still
+waiting there, and do not show that nothing happened in between, since it can have moved
+on and come back to the same line. A capture's `time` is taken in the target, on its
+clock; the target runs on the server's host (the server has to see its processes).
 `get_captures` does not use offsets at all (see there).
 
 ### Values read from a target
@@ -184,7 +194,7 @@ recovered reliably: if a listed name appears anywhere in it, the whole value is 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
 | `list_processes` `RO` | `pythonOnly` (true) | Array of `{ pid, parentPid, name, isPython?, user, commandLine? }`. `isPython` is decided from what the process has mapped (an interpreter binary or library), not from its name, so gunicorn and uwsgi workers count. It is absent when the server is not allowed to look (see below); `pythonOnly` leaves out only the processes known not to be Python. `user` is the name the target's own user database gives, or the number when that cannot be read. `commandLine` can contain secrets passed as arguments: it is present only if the server was started with `--allow-command-lines`, in either profile. It is cut at 1000 characters (`...` marks the cut) and absent when unreadable. |
-| `attach` `I` | `pid` | `SessionInfo`. Opens a session on a running Python process and reports what it supports. **Does not touch the process**: no ptrace attach, no injection. Called again for a process that already has a session, it returns that session. |
+| `attach` `I` | `pid` | `SessionInfo`. Opens a session on a running Python process and reports what it supports. **Does not touch the process**: no ptrace attach, no injection. Called again for a process that already has a session, it returns that session, with its `capabilities` as last checked: `session_status` checks them again. |
 | `list_sessions` `RO` | none | Array of `SessionInfo` without `capabilities`. |
 | `session_status` `RO` | `sessionId?` | `SessionInfo`, with `capabilities` checked again now. |
 | `close_session` `D` | `sessionId?`, `terminate?` (bool) | `"closed"`, or a message naming the probes that could not be removed yet (see [Probe lifecycle](#probe-lifecycle)) and when they end on their own. Detaches the debugger if one is attached. A process the server **launched** is killed; a process it attached to keeps running. `terminate` overrides either default and is rejected in the `observe` profile. |
@@ -316,6 +326,16 @@ thread).
   `get_stacks` shows the coroutine that blocks it (`tests/integration/test_cpython.py`).
 - `taskId` is the task's address: it identifies a task within one read and can be
   reused later by another task.
+- **What `awaitedBy` shows.** It points one way: it lists who waits for a task, not what
+  the task waits for. A task that waits for a lock, a queue, a socket or a sleep has no
+  edge of its own: only its innermost `coroutineStack` frame shows the wait (such as
+  `Lock.acquire`), and who holds a lock is not read. A cycle in the graph is two tasks
+  awaiting each other's task; a deadlock on locks is not a cycle. Two tasks that each
+  hold the lock the other wants were listed with the same three frames (`Lock.acquire`,
+  `_ContextManagerMixin.__aenter__`, `holder`), both awaited by the future `gather`
+  created and neither by the other: they look like any two tasks waiting for a lock that
+  is busy for a good reason (**measured**, CPython 3.14:
+  `tests/unit/test_tasks.py`, the two tasks deadlocked on each other's locks).
 - `list_tasks` rests on a private module of the standard library, which can change
   between CPython releases; a release it cannot read is reported as `tasks` unavailable.
 
@@ -460,6 +480,17 @@ expiresAt, installMs?, endReason?, error? }`. `line` is absent while a probe cho
   run time) goes silent and still shows `Armed` until it expires: a **design** limit.
 - If the target exits, its probes become `Ended` with `TargetExited`; their captures
   stay readable.
+
+**What no capture shows.** An empty result of `get_captures` establishes only that no
+matching capture was returned. That the line did not run is a stronger conclusion: it
+needs a known window of observation and the guarantees that apply in it, each described
+above: whether and when the probe was active (`Pending` is not installed; `Armed`; ended,
+with `endReason`), sampling (at most one capture per `intervalMs`, up to `maxCaptures`),
+loss (`dropped`, and the most recent 1000 captures kept per session), the process
+observed (one worker per session), and whether the probed code is still the code that
+runs (replaced code goes silent while the probe shows `Armed`). The moment a probe
+became `Armed` is **not reported**: `expiresAt` bounds the window at its end, and
+nothing in a result bounds it at its start.
 
 **Removal and release.** Removal and expiry are carried
 out by a thread of the probe agent (the code the loader runs inside the target,
@@ -977,7 +1008,9 @@ tools only.
 **A live service misbehaves (`observe`):**
 
 1. `list_processes`, then `attach(pid)`; read `capabilities`.
-2. `get_stacks` (and `list_tasks` on 3.14+): is it stuck, and where?
+2. `get_stacks` (and `list_tasks` on 3.14+): where is it now? A read shows where each
+   thread or task is, not for how long (see [Paging](#paging)): say what was read, and
+   what is inferred from it.
 3. Not stuck but wrong: `set_probe(file, content=...)` at the suspect line.
 4. `get_captures(timeoutMs=...)` to see the values at the next pass.
 5. `remove_probe`, or let it expire; `close_session`.
@@ -1033,6 +1066,16 @@ same shapes; this is what differs. Measured on Windows 11 x64 with CPython 3.14.
   CPython 3.14 too, without gdb or lldb: debugpy injects a DLL of its own. A relative
   `file` in a breakpoint on an attached process is taken from the server's working
   directory, since another process's is not documented to be readable.
+- **What is measured of the debugger.** What [What ends a debugger](#lifecycle) and
+  [Observe tools in a debug session](#observe-tools-in-a-debug-session) promise is
+  measured on Linux (`tests/unit/test_debug_profile.py`,
+  `tests/unit/test_debug_adapter_faults.py`, `tests/unit/test_both_engines.py`, which do
+  not run on Windows). On Windows, `tests/unit/test_windows_live.py` runs four cases of
+  the debugger: a program launched through a venv launcher stops at a breakpoint; an
+  attach followed by a detach leaves the process running; an attached target stopped
+  when its debugger dies runs again, and the session becomes `Faulted`; a server that
+  dies takes its adapter and its launched program with it. The rest is intended
+  behaviour there, not measured.
 - **Not run:** the `py.exe` launcher, Microsoft Store and install-manager Pythons,
   free-threaded builds, Windows on ARM64, and a target elevated above its server.
 
