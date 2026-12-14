@@ -458,6 +458,45 @@ async def test_a_target_built_without_remote_debugging_has_no_probes_and_says_so
         }
 
 
+async def test_set_probe_checks_again_a_probes_capability_refused_at_attach(procfs, target, target_tmp):
+    # set_probe used to refuse with the reason attach stored, without checking again,
+    # until the caller happened to call session_status. A refusal fails with the reason
+    # true now, and a probe is set once the helper answers. No session_status in between.
+    answers = [
+        (SETUP_FAILED, "pyvoyant.peer: entering the filesystem of process 7 failed: Permission denied\n"),
+        (3, ""),
+        (0, ""),
+    ]
+    checks = 0
+
+    async def checking(pid, start_ticks, script, python_version):
+        nonlocal checks
+        if not script:
+            checks += 1
+            return answers[min(checks, len(answers)) - 1]
+        return await target(pid, start_ticks, script, python_version)
+
+    async with connect(procfs, checking, target_tmp) as client:
+        at_attach = (await call(client, "attach", pid=7))["capabilities"]["probes"]
+        assert "Permission denied" in at_attach["reason"]
+
+        refused = await error(client, "set_probe", file="a.py", line=1, timeoutMs=0)
+        now = (await call(client, "attach", pid=7))["capabilities"]["probes"]  # as last checked
+        assert checks == 2
+        assert "sys.remote_exec needs CPython 3.14+" in now["reason"]
+        assert refused.endswith(now["reason"])
+
+        target.deferred = True
+        probe = await call(client, "set_probe", file="a.py", line=1, timeoutMs=0)
+        assert probe["state"] == "Pending"
+        assert checks == 3
+        assert (await call(client, "attach", pid=7))["capabilities"]["probes"] == {"available": True}
+
+        await call(client, "set_probe", file="a.py", line=2, timeoutMs=0)
+        assert checks == 3  # an available capability is not checked again
+        await call(client, "close_session")
+
+
 def _inject(script: str, remote_debug: bool, raised: str | None) -> int:
     """Runs the injector script with the interpreter's remote debugging replaced as told."""
     stand_in = (

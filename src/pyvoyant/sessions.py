@@ -195,16 +195,22 @@ class SessionManager:
         return session.info(with_capabilities=True)
 
     def probes(self, session: Session) -> ProbeSession:
-        """The probes of a session; set_probe refuses with the reason attach reported."""
+        """The probes of a session."""
         return self._probes.session(
             session.session_id, session.pid, session.start_ticks, session.python_version
         )
 
-    def armable(self, session_id: str | None) -> Session:
+    async def armable(self, session_id: str | None) -> Session:
         """A session a probe can be set in now (docs/tool-contract.md, "Observe tools in a
         debug session")."""
         session = self.running(session_id)
         probes = session.capabilities.get("probes", {})
+        if not probes.get("available"):
+            # A refusal stored earlier (at attach, say) may have passed since: decide on what
+            # is true now, as session_status would report it. A stored "available" is not
+            # checked again: an install that cannot be made ends the probe as Failed.
+            probes = await self._probes.capability(session.pid, session.start_ticks, session.python_version)
+            session.capabilities["probes"] = probes
         if not probes.get("available"):
             raise ToolFailure(probes.get("reason") or "Line probes are not available on this target.")
         debugger = session.debugger
