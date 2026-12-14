@@ -376,12 +376,16 @@ async def test_several_probes_under_load_keep_their_own_limits(program):
             maxCaptures=50,
         )
         assert {first["state"], second["state"], third["state"]} == {"Armed"}
-        deadline = time.monotonic() + 15
+        # 2 to 4 s on an idle machine, even on one CPU; the limit is a guard against a hang,
+        # not a speed claim: a CI runner took over 15 s, with three threads keeping the
+        # target's GIL busy.
+        started = time.monotonic()
         while True:
             probes = {probe["probeId"]: probe for probe in (await call(client, "list_probes"))["items"]}
             if probes[first["probeId"]]["state"] == probes[second["probeId"]]["state"] == "Ended":
                 break
-            assert time.monotonic() < deadline, probes
+            shown = {key: (p["state"], p.get("captured"), p.get("endReason")) for key, p in probes.items()}
+            assert time.monotonic() - started < 60, (round(time.monotonic() - started, 1), shown)
             await anyio.sleep(0.2)
         for asked, limit, gap in ((first, 5, 0.1), (second, 4, 0.5)):
             ended = probes[asked["probeId"]]
