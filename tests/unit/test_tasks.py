@@ -426,14 +426,17 @@ asyncio.run(main())
 async def test_a_live_service_with_hundreds_of_tasks_reads_as_six_groups(requests):
     # The scenario of the grouped view: requests waiting on one queue through nine
     # coroutines, two tasks deadlocked on each other's locks, a task awaiting a bare
-    # future, a sleeper, the main task and the future gather creates.
+    # future, a sleeper, the main task and the future gather creates. That future has an
+    # entry of its own from CPython 3.14.11 on: before, five groups (seen on 3.14.10).
+    singles = 4 if sys.version_info >= (3, 14, 11) else 3
+
     def ready(tasks):
         locked = [t for t in tasks if t.get("name") in ("lock-A", "lock-B")]
-        return len(tasks) == requests + 6 and all(_innermost(t) == "Lock.acquire" for t in locked)
+        return len(tasks) == requests + 2 + singles and all(_innermost(t) == "Lock.acquire" for t in locked)
 
     listed = await read_live(SERVICE, ready, str(requests))
     groups = group_by_stack(listed)
-    assert [group["count"] for group in groups] == [requests, 2, 1, 1, 1, 1]
+    assert [group["count"] for group in groups] == [requests, 2] + [1] * singles
     waiting = groups[0]["coroutineStack"]
     assert [frame["function"] for frame in waiting] == ["Queue.get"] + ["level"] * 9 + ["request"]
     assert {sample["name"] for sample in groups[1]["samples"]} == {"lock-A", "lock-B"}

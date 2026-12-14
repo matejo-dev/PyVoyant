@@ -464,7 +464,8 @@ result was 241,801 bytes in one page, and the grouped one 2,184 bytes: 6 groups 
 2, 1, 1, 1 and 1. With 2000 requests (2006 tasks) the ungrouped page held 327 tasks in
 261,275 bytes and was truncated, and the grouped result was 2,199 bytes, the same 6
 groups with 2000 first. The test reads that program live with 300 and 2000 requests and
-checks the six groups.
+checks the six groups (five before CPython 3.14.11, where the future `gather` creates
+has no entry of its own: seen on 3.14.10 in CI on Windows).
 
 ## Observe: line probes
 
