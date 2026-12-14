@@ -280,6 +280,12 @@ interpreter, started as the helper with `-I` and nothing to inject:
 unavailable (`Line probes need remote debugging: the target's interpreter was built
 without remote debugging`), its asyncio tasks still readable, and a `debug_attach` that
 names the same cause; the helper's exit codes are unit-tested in `tests/unit/test_probes.py`.
+`set_probe` decides on the `probes` capability of the session. One stored as unavailable
+(by `attach`, say) is checked again first, and the result is stored: a reason that has
+passed since does not refuse the probe, and a refusal carries the reason true now, as
+`session_status` would report it (`tests/unit/test_probes.py`, the capability refused at
+`attach`). One stored as available is not checked again: an install that cannot be made
+ends the probe as `Failed`, with its reason.
 
 Kubernetes, from the Pod Security Standards: the *Baseline* profile
 allows `SYS_CHROOT` but not `SYS_PTRACE`; *Restricted* drops every capability. Under

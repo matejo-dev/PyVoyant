@@ -352,7 +352,7 @@ def build_server(
         _check_range("intervalMs", intervalMs, 100, 3_600_000)
         _check_range("ttlMs", ttlMs, 1, 3_600_000)
         _check_range("timeoutMs", timeoutMs, 0, MAX_WAIT_MS)
-        session = sessions.armable(sessionId)
+        session = await sessions.armable(sessionId)
         return await sessions.probes(session).set_probe(
             file, content, line, maxCaptures, intervalMs, ttlMs, timeoutMs
         )
