@@ -1,5 +1,7 @@
 # PyVoyant
 
+[![CI](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/matejo-dev/PyVoyant/actions/workflows/ci.yml)
+
 **Status: pre-alpha, not published to PyPI.** Its `observe` profile
 reads the thread stacks and the asyncio tasks of a running or stuck Python process, and
 places line probes in CPython 3.14 processes. Its `debug` profile is an interactive
