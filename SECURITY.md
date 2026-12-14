@@ -86,7 +86,8 @@ verify**; **nothing in this policy should be read as if those items were.**
 
 ## Supported versions
 
-There is no release yet. Reports are accepted against the `main` branch.
+Fixes go into the `main` branch and the next release; only the latest release on PyPI
+is supported. Reports are accepted against it or against `main`.
 
 ## Reporting a vulnerability
 
@@ -95,7 +96,7 @@ repository's **Security** tab and choose **Report a vulnerability**
 (<https://github.com/matejo-dev/PyVoyant/security/advisories/new>). Do not open a public
 issue or pull request for a suspected vulnerability.
 
-Include the commit, the platform, the Python version of the target, and steps to
+Include the version (`pyvoyant --version`) or the commit, the platform, the Python version of the target, and steps to
 reproduce. This is a small open-source project maintained on a best-effort basis: there
 is no response-time guarantee, but reports are read and taken seriously.
 
