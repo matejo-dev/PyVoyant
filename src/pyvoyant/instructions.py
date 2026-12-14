@@ -29,6 +29,18 @@ TYPICAL LOOP
 GOTCHAS
 - Each get_stacks call is a NEW read of a process that keeps running (`readAt`).
   A thread that is running can be seen mid-change; a blocked thread is stable.
+- A read shows where a thread or task is at readAt, not for how long. The same frames
+  in two reads may mean it is still waiting; they do not show that nothing happened in
+  between: it can have moved on and come back. Report what was read, and say what you
+  infer from it.
+- awaitedBy says who waits for a task, not what the task waits for. A wait for a lock,
+  a queue, a socket or a sleep has no edge: only the task's innermost coroutineStack
+  frame shows it, and who holds a lock is not read. Two tasks deadlocked on each
+  other's locks look like any two tasks waiting for a lock.
+- No captures means no capture was returned, not that the line did not run. Look at
+  list_probes first: a Pending probe is not installed; an Armed one captures at most
+  once per intervalMs, in this process only, until maxCaptures or expiresAt, and is
+  silent once its code was reloaded. `dropped` counts captures taken and gone.
 - Values are text rendered from memory: str and int by value, dict/list/tuple as one
   string, any other object as `<Type at 0x...>`. Names that look like secrets
   (password, token, ...) are replaced by "<redacted>"; that is best-effort, by name only.
