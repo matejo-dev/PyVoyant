@@ -1,0 +1,35 @@
+# A hung target running as an unprivileged user, and two places a server could run
+# from, both sharing the target's PID namespace (in Kubernetes:
+# shareProcessNamespace: true):
+#   server        holds CAP_SYS_PTRACE (capabilities.add: [SYS_PTRACE])
+#   server-nocap  does not: reading another user's memory is refused by the kernel
+# PYTHON selects the target's CPython version.
+x-server: &server
+  build:
+    context: ../..
+    dockerfile: tests/integration/Dockerfile
+    args: { PYTHON: "${PYTHON:-3.14}" }
+  pid: "service:target"
+  depends_on: [target]
+
+services:
+  target:
+    build:
+      context: ./target
+      args: { PYTHON: "${PYTHON:-3.14}" }
+
+  server:
+    <<: *server
+    cap_add: [SYS_PTRACE]
+    environment:
+      TARGET_PYTHON: "${PYTHON:-3.14}"
+      EXPECT_STACKS: "yes"
+
+  server-nocap:
+    <<: *server
+    # A root Python process without CAP_SYS_PTRACE: the server's test of a helper
+    # started for a root target, in another container's filesystem, uses it.
+    command: ["python", "-c", "import time; time.sleep(10**9)"]
+    environment:
+      TARGET_PYTHON: "${PYTHON:-3.14}"
+      EXPECT_STACKS: "no"

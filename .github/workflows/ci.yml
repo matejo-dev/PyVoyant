@@ -1,0 +1,238 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: this workflow only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same PR supersedes the previous run; runs on main are
+# never cancelled (every commit on main keeps its own result).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The package: lint, format and unit tests on every supported CPython. They run
+  # inside the official images, like everything else here, so no Python is set up on
+  # the runner and a contributor reproduces a failure with the same command. Every
+  # dependency comes from the hash-locked file; the package itself is installed as a
+  # user would get it (not editable), so the tests exercise the installed copy.
+  unit:
+    name: unit tests (CPython ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          # The probe agent runs inside the target and needs sys.monitoring (CPython
+          # 3.12+): on 3.11 most of it cannot run and its tests are skipped, so it is
+          # left out of that version's report instead of lowering the bar for all.
+          # 3.12, 3.13 and 3.14 measure it in full.
+          - python: "3.11"
+            omit: "*/pyvoyant/winapi.py,*/pyvoyant/agent.py"
+          # Before 3.14 debugpy attaches through gdb or lldb. One version gets gdb, so
+          # that the attach through it is tested; the others test the refusal without.
+          - python: "3.12"
+            injector: gdb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint, format check and unit tests with coverage
+        env:
+          # The Win32 module cannot run on Linux: it is left out of every Linux report. The
+          # Windows branches of shared modules cannot either, hence 93% here and the 95% of
+          # pyproject.toml on the combined report (ADR-0005).
+          COVERAGE_OMIT: ${{ matrix.omit || '*/pyvoyant/winapi.py' }}
+          INJECTOR: ${{ matrix.injector }}
+        run: |
+          # SYS_PTRACE: some tests switch to another user's process, as the server does.
+          docker run --rm --cap-add SYS_PTRACE -e COVERAGE_OMIT -e INJECTOR -v "$PWD:/repo" -w /repo "python:${{ matrix.python }}-slim" sh -c '
+            if [ -n "$INJECTOR" ]; then apt-get update -qq && apt-get install -y -qq --no-install-recommends "$INJECTOR" > /dev/null; fi &&
+            pip install --quiet --root-user-action=ignore --disable-pip-version-check --require-hashes -r requirements-dev.txt &&
+            pip install --quiet --root-user-action=ignore --disable-pip-version-check --no-deps --no-build-isolation . &&
+            ruff check . &&
+            ruff format --check . &&
+            coverage run -m pytest -rs && coverage combine --quiet &&
+            coverage report --omit="$COVERAGE_OMIT" --fail-under=93 &&
+            cp .coverage coverage-linux-${{ matrix.python }}'
+
+      # For the combined report (job coverage), which counts the Win32 module too.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-linux-${{ matrix.python }}
+          path: coverage-linux-${{ matrix.python }}
+          if-no-files-found: error
+
+  # The same unit tests on Windows, where the server reaches its targets through the
+  # Win32 API and serves only its own user's processes (ADR-0005). There is no official
+  # Windows image to run them in: the runner's CPython is set up, as a Windows user
+  # installs it, and the same hash-locked file is used. Modules built on Linux mechanisms
+  # are not collected (tests/unit/conftest.py); test_winapi.py and test_windows_live.py
+  # drive real processes, the debugger included.
+  unit-windows:
+    name: unit tests (CPython ${{ matrix.python }}, Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      # No threshold here: on Windows the debugger's code is exercised end to end only, its
+      # detailed tests being Linux's. The bar is the combined report's (job coverage).
+      - name: Unit tests with coverage
+        shell: bash
+        env:
+          PYVOYANT_COVERAGE_EXEC: _exit # see [tool.coverage.run] in pyproject.toml
+        run: |
+          python -m pip install --quiet --disable-pip-version-check --require-hashes -r requirements-dev.txt
+          python -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation .
+          python -m coverage run -m pytest -rs
+          python -m coverage combine --quiet
+          cp .coverage coverage-windows-${{ matrix.python }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-windows-${{ matrix.python }}
+          path: coverage-windows-${{ matrix.python }}
+          if-no-files-found: error
+
+  # One report over every platform and version: each line has to be run somewhere, and
+  # the threshold of pyproject.toml applies to the whole package, the Win32 module
+  # included. The per-version Linux reports above keep their own threshold as well.
+  coverage:
+    name: coverage (Linux and Windows combined)
+    needs: [unit, unit-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage-data
+          merge-multiple: true
+
+      - name: Combined report
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo python:3.14-slim sh -c '
+            pip install --quiet --root-user-action=ignore --disable-pip-version-check --require-hashes -r requirements-dev.txt &&
+            coverage combine --quiet coverage-data/* && coverage report'
+
+  # The server, started as `pyvoyant` and spoken to over stdio, against a process that
+  # is really hung and runs as another user: once from a container that holds
+  # CAP_SYS_PTRACE and once from one that does not (it must say why it cannot read).
+  integration:
+    name: integration (target CPython ${{ matrix.python }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        python: ["3.9", "3.12", "3.14"]
+    defaults:
+      run:
+        working-directory: tests/integration
+    env:
+      PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the hung target and the two servers
+        run: docker compose up -d --build
+
+      - name: Observe tools, server allowed to read the target
+        run: docker compose exec -T server python -m pytest tests/integration -rs
+
+      - name: Observe tools, server not allowed to read the target
+        run: docker compose exec -T server-nocap python -m pytest tests/integration -rs
+
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
+
+  # The Kubernetes recipe of examples/kubernetes in a real cluster: its image is built,
+  # its pod.yaml applied as it is, and an MCP client reaches the server through
+  # `kubectl exec -i`, as the recipe's README says (tests/kubernetes). A second pod lacks
+  # CHOWN, FOWNER and DAC_OVERRIDE, and must say that probes are unavailable and why.
+  kubernetes:
+    name: kubernetes (examples/kubernetes in kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KUBECTL_VERSION: v1.37.0
+      KUBECTL_SHA256: 6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The MCP client's interpreter; the server's is the sidecar image's own.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install kind and kubectl, checked against their published hashes
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSLo "$RUNNER_TEMP/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSLo "$RUNNER_TEMP/bin/kubectl" "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          echo "$KIND_SHA256  $RUNNER_TEMP/bin/kind" | sha256sum --check
+          echo "$KUBECTL_SHA256  $RUNNER_TEMP/bin/kubectl" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Create the cluster and load the sidecar image into it
+        run: |
+          kind create cluster --wait 120s
+          docker build -f examples/kubernetes/Dockerfile -t pyvoyant-sidecar .
+          kind load docker-image pyvoyant-sidecar
+
+      - name: Start the recipe's pod, and one without the three ownership capabilities
+        run: |
+          kubectl apply -f examples/kubernetes/pod.yaml
+          sed -e 's/^  name: orders$/  name: orders-fewer/' -e '/- CHOWN /d;/- FOWNER /d;/- DAC_OVERRIDE /d' \
+            examples/kubernetes/pod.yaml | kubectl apply -f -
+          kubectl wait --for=condition=Ready pod/orders pod/orders-fewer --timeout=180s
+
+      - name: An MCP client through kubectl exec -i
+        env:
+          PYVOYANT_POD: orders
+          PYVOYANT_POD_FEWER: orders-fewer
+        run: |
+          python -m pip install --quiet --disable-pip-version-check --require-hashes -r requirements-dev.txt
+          python -m pytest tests/kubernetes -rs
+
+      - name: Pods
+        if: failure()
+        run: |
+          kubectl describe pods
+          kubectl logs orders --all-containers

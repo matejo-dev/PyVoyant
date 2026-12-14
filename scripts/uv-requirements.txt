@@ -1,0 +1,6 @@
+# The uv that scripts/lock.sh runs, checked against its hashes like every other
+# dependency: the Linux wheels of uv 0.9.30 on PyPI (x86-64 and arm64).
+uv==0.9.30 \
+    --hash=sha256:4366dd740ac9ad3ec50a58868a955b032493bb7d7e6ed368289e6ced8bbc70f3 \
+    --hash=sha256:93049ba3c41fa2cc38b467cb78ef61b2ddedca34b6be924a5481d7750c8111c6 \
+    --hash=sha256:33e50f208e01a0c20b3c5f87d453356a5cbcfd68f19e47a28b274cd45618881c

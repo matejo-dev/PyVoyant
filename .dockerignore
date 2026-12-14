@@ -1,0 +1,18 @@
+# What the images built from this repository never need: history, local environments,
+# caches and build output (tests/integration/Dockerfile, examples/kubernetes/Dockerfile).
+.git
+.github
+.claude
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+build
+dist
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+.coverage.*
+htmlcov

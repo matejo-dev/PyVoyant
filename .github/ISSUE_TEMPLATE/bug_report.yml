@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The project is pre-alpha. What the server can do depends on the environment
+        (kernel, container runtime, privileges, CPython build), so the details below are
+        what make a report reproducible. Do not paste secrets: captured variables and command lines
+        can contain them.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead. Include the exact error text.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The commands that lead to the problem, as small as you can make them.
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host, architecture and container runtime, if any
+      description: For example "Ubuntu 24.04 x64, Docker 29", "Kubernetes 1.33, containerd" or "Windows 11 x64, no containers".
+    validations:
+      required: true
+  - type: input
+    id: target-python
+    attributes:
+      label: Python of the target, and of the server
+      description: For example "target 3.14.10 in python:3.14-slim, server 3.12.8".
+    validations:
+      required: true
+  - type: input
+    id: target-kind
+    attributes:
+      label: What the target runs
+      description: For example "uvicorn, one worker" or "gunicorn, 4 sync workers", and the user it runs as.
+  - type: input
+    id: server-start
+    attributes:
+      label: How the server was started
+      description: The profile and options, for example "pyvoyant --profile debug --allow-auto-attach", the user it runs as and its capabilities.
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The tool call and its result, and the server's log around the failure. Remove anything sensitive.
+      render: text

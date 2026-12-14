@@ -1,0 +1,62 @@
+# A Python service and the server as a sidecar in the same pod (README.md next to this
+# file). The sidecar shares the pod's process namespace and holds only the capabilities
+# the observe profile uses on a target of another user.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orders-app
+data:
+  app.py: |
+    import asyncio
+
+
+    async def handle(order_id):
+        total = order_id * 2  # a line to probe
+        await asyncio.sleep(1)
+        return total
+
+
+    async def main():
+        order_id = 0
+        while True:
+            order_id += 1
+            await handle(order_id)
+
+
+    asyncio.run(main())
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: orders
+spec:
+  shareProcessNamespace: true
+  containers:
+    - name: app
+      image: python:3.14-slim
+      command: ["python", "/app/app.py"]
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        allowPrivilegeEscalation: false
+      volumeMounts:
+        - { name: app, mountPath: /app, readOnly: true }
+    - name: pyvoyant
+      image: pyvoyant-sidecar  # built from examples/kubernetes/Dockerfile
+      imagePullPolicy: IfNotPresent
+      securityContext:
+        runAsUser: 0
+        capabilities:
+          drop: ["ALL"]
+          add:
+            - SYS_PTRACE    # read the memory of another user's process
+            - SYS_CHROOT    # start the target's own interpreter in its filesystem view
+            - SETUID        # ...as the target's user
+            - SETGID
+            - SETPCAP       # ...holding no capability the target lacks
+            - CHOWN         # hand the probe's directory in the target's /tmp to its user,
+            - FOWNER        # ...owner-only,
+            - DAC_OVERRIDE  # ...and still write requests and read captures in it
+  volumes:
+    - name: app
+      configMap: { name: orders-app }
