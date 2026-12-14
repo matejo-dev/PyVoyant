@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release runs the same checks before it publishes (release.yml).
+  workflow_call:
 
 # Least privilege: this workflow only reads the repository.
 permissions:

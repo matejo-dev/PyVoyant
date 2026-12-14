@@ -5,7 +5,7 @@
 **Status: pre-alpha, not published to PyPI.** Its `observe` profile
 reads the thread stacks and the asyncio tasks of a running or stuck Python process, and
 places line probes in CPython 3.14 processes. Its `debug` profile is an interactive
-debugger. Both are described in the [tool contract](docs/tool-contract.md).
+debugger. Both are described in the [tool contract](https://github.com/matejo-dev/PyVoyant/blob/main/docs/tool-contract.md).
 
 PyVoyant is one [MCP](https://modelcontextprotocol.io) server that lets an AI
 coding agent diagnose a Python process through a single tool contract, instead of
@@ -42,18 +42,18 @@ the target's user, or give it `CAP_SYS_PTRACE` (in Kubernetes, a sidecar with
 Ubuntu does by default (`kernel.yama.ptrace_scope = 1`), the same user is not enough
 and `CAP_SYS_PTRACE` is needed; there, listing tasks and line probes also need the
 server to run the target's CPython version (3.14), so that it reads with its own
-interpreter ([ADR-0006](docs/adr/0006-own-interpreter-acts-on-a-target-of-its-version.md)).
+interpreter ([ADR-0006](https://github.com/matejo-dev/PyVoyant/blob/main/docs/adr/0006-own-interpreter-acts-on-a-target-of-its-version.md)).
 CI runs on such hosts. Listing tasks also needs a server running as root
 with `CAP_SYS_CHROOT`: it starts the target's own interpreter as the target's user, in
 the target's filesystem view; line probes need the same, plus a target that has not
 disabled remote debugging and, for a target of another user, `CAP_CHOWN`, `CAP_FOWNER` and
 `CAP_DAC_OVERRIDE` (all in Docker's default set). Without these it still starts and tells you what is
 missing. It runs on CPython 3.11 or newer; targets were read on CPython 3.9, 3.12 and
-3.14 ([`tests/integration`](tests/integration), Docker Desktop on x86-64; `idle` is not
+3.14 ([`tests/integration`](https://github.com/matejo-dev/PyVoyant/tree/main/tests/integration), Docker Desktop on x86-64; `idle` is not
 reported for 3.9 targets).
 
 On Windows the server and its targets are the same user on the same machine
-([ADR-0005](docs/adr/0005-windows-same-user-targets.md)), and it needs nothing more: it
+([ADR-0005](https://github.com/matejo-dev/PyVoyant/blob/main/docs/adr/0005-windows-same-user-targets.md)), and it needs nothing more: it
 reads what that user may read. Processes Windows does not let it open, as other users'
 usually are, are not listed; one it may open but not read, such as an elevated process
 under a server that is not, is listed without `isPython` and cannot be debugged. A program
@@ -63,7 +63,7 @@ the one to attach to. Attaching the debugger does not need CPython 3.14 there. P
 need the server's temporary folder (`TMP`) to be reachable by no other account than that
 user, SYSTEM and the Administrators; otherwise `attach` reports them unavailable and names
 who else can reach it. What else differs is in the
-[tool contract](docs/tool-contract.md#windows).
+[tool contract](https://github.com/matejo-dev/PyVoyant/blob/main/docs/tool-contract.md#windows).
 
 ```sh
 # from a clone of this repository; the server's dependencies are checked against their hashes
@@ -78,17 +78,17 @@ pyvoyant --profile debug   # add --allow-auto-attach to debug child processes (s
 
 `pyvoyant` speaks MCP on stdin/stdout; register it in your MCP client as a stdio server.
 For a service in Kubernetes, the client can start it in a sidecar of the service's pod
-through `kubectl exec -i`: [`examples/kubernetes`](examples/kubernetes) has the image,
+through `kubectl exec -i`: [`examples/kubernetes`](https://github.com/matejo-dev/PyVoyant/tree/main/examples/kubernetes) has the image,
 a pod manifest and what was measured with them.
 
 ## Decisions
 
-Architecture decisions are recorded in [`docs/adr/`](docs/adr/). Every tool, its parameters,
-its result and what it promises are in [`docs/tool-contract.md`](docs/tool-contract.md).
+Architecture decisions are recorded in [`docs/adr/`](https://github.com/matejo-dev/PyVoyant/tree/main/docs/adr). Every tool, its parameters,
+its result and what it promises are in [`docs/tool-contract.md`](https://github.com/matejo-dev/PyVoyant/blob/main/docs/tool-contract.md).
 
 ## License
 
-[MIT](LICENSE). PyVoyant runs [py-spy](https://github.com/benfred/py-spy) (MIT) to read
+[MIT](https://github.com/matejo-dev/PyVoyant/blob/main/LICENSE). PyVoyant runs [py-spy](https://github.com/benfred/py-spy) (MIT) to read
 stacks and, in the debug profile, [debugpy](https://github.com/microsoft/debugpy) (MIT,
 with bundled components under their own licenses); see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](https://github.com/matejo-dev/PyVoyant/blob/main/THIRD_PARTY_NOTICES.md).

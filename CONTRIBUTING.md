@@ -109,6 +109,19 @@ never edit them by hand. A change to the dependencies in `pyproject.toml` comes 
 regenerated files in the same pull request. A program the server runs, or whose
 behaviour it reports on, is also listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Releases
+
+A release is published by [the release workflow](.github/workflows/release.yml), from a
+version tag on `main`; its header lists the one-time setup. The version lives in one
+place, `__version__` in [src/pyvoyant/__init__.py](src/pyvoyant/__init__.py), and changes
+through a pull request. Once that is merged, the workflow can be run by hand on `main` to
+upload the same files to TestPyPI first; then `git tag v<version>` on the merge commit and
+`git push origin v<version>` start the release. It runs the whole CI again, builds the
+source package and the wheel, installs the wheel on the oldest and the newest supported
+CPython, and waits for the maintainer's approval before it uploads to PyPI with Trusted
+Publishing and creates the GitHub Release. The tag must equal the version, written as
+PEP 440 spells it (`v0.2.0`, `v0.2.0rc1`).
+
 ## Pull requests
 
 Keep a pull request to one concern, explain the why in the description, and expect CI

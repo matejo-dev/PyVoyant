@@ -65,6 +65,22 @@ path = "src/pyvoyant/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyvoyant"]
 
+# Named, so that the source package holds what builds and tests the server whatever
+# else lies in the working folder (hatchling otherwise takes every file .gitignore
+# does not exclude).
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src",
+    "tests",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "requirements.txt",
+    "requirements-debug.txt",
+    "requirements-dev.txt",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
 addopts = "-ra --strict-markers"
