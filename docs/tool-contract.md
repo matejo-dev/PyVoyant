@@ -765,7 +765,8 @@ on a session that is gone:
   running. Without this, a 40 MB `evaluate` result would leave the session `Stopped`
   with every later request timing out.
 - When an attached target's adapter dies while the target is stopped, the target runs
-  again.
+  again, and the session becomes `Faulted` with a message
+  (`tests/unit/test_debug_profile.py`; on Windows `tests/unit/test_windows_live.py`).
 - When the server dies (SIGTERM or SIGKILL), its adapters die with it (the kernel's
   parent-death signal, or, where the adapter's interpreter cannot set it, a thread that
   watches the parent) and launched programs end with their adapter.

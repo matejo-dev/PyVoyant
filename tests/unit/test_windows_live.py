@@ -286,6 +286,64 @@ async def test_the_debugger_attaches_to_a_running_program_and_detaching_leaves_i
         assert target.poll() is None, "detaching left the process running"
 
 
+TICKING = """\
+import sys, time
+print("ready", flush=True)
+while True:
+    with open(sys.argv[1], "a") as ticks:
+        ticks.write("tick\\n")
+    time.sleep(0.05)
+"""
+
+
+async def test_a_debugger_that_goes_away_leaves_the_session_faulted_and_the_target_running(tmp_path):
+    # The Linux twin is in test_debug_profile.py. On every CPython, as the attach above.
+    ticks = tmp_path / "ticks"
+    with running("-c", TICKING, str(ticks)) as target:
+        async with server("debug") as client:
+            await call(client, "debug_attach", pid=target.pid)
+            await call(client, "pause")
+            stop = (await call(client, "wait_for_any_stop", timeoutMs=30_000))["stop"]
+            assert stop["reason"] == "Pause", stop
+            [adapter] = children(os.getpid(), "debugpy.adapter")
+            held = ticks.stat().st_size
+            await anyio.sleep(0.5)
+            assert ticks.stat().st_size == held, "the target is held stopped"
+            assert winapi.kill(adapter, winapi.Processes().start_ticks(adapter))
+            status = await status_until(client, lambda status: status["state"] == "Faulted")
+            assert status["state"] == "Faulted", status
+            assert "connection to the debugger ended" in status["message"]
+            assert "lost its connection" in await error(client, "get_threads")
+            runs = await settled(lambda: ticks.stat().st_size > held)
+            assert runs, "without its debugger the target runs again"
+            assert await call(client, "close_session") == "closed"
+        assert target.poll() is None
+
+
+async def error(client, tool, **arguments) -> str:
+    result = await client.call_tool(tool, arguments)
+    assert result.is_error, f"{tool} did not fail: {result.content[0].text}"
+    return result.content[0].text
+
+
+async def status_until(client, check, seconds: float = 30.0):
+    deadline = time.monotonic() + seconds
+    while True:
+        status = await call(client, "session_status")
+        if check(status) or time.monotonic() > deadline:
+            return status
+        await anyio.sleep(0.2)
+
+
+async def settled(check, seconds: float = 15.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while not check():
+        if time.monotonic() > deadline:
+            return False
+        await anyio.sleep(0.1)
+    return True
+
+
 async def test_a_server_that_dies_takes_its_adapter_and_its_launched_program_with_it():
     command = StdioServerParameters(
         command=sys.executable, args=["-m", "pyvoyant", "--profile", "debug"], env=dict(os.environ)
