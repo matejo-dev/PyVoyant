@@ -5,7 +5,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/matejo-dev/PyVoyant/blob/main/LICENSE)
 [![matejo-dev/PyVoyant MCP server](https://glama.ai/mcp/servers/matejo-dev/PyVoyant/badges/score.svg)](https://glama.ai/mcp/servers/matejo-dev/PyVoyant)
 
-**Status: pre-alpha.** Its `observe` profile
+**Status: alpha.** It is released on PyPI and usable, but young. The tool contract may
+change in any minor version before 1.0; the
+[changelog](https://github.com/matejo-dev/PyVoyant/blob/main/CHANGELOG.md) lists breaking
+changes first. It was run only in the environments named below, and what the contract
+takes from documentation without having run it is marked **to verify** there.
+
+Its `observe` profile
 reads the thread stacks and the asyncio tasks of a running or stuck Python process, and
 places line probes in CPython 3.14 processes. Its `debug` profile is an interactive
 debugger. Both are described in the [tool contract](https://github.com/matejo-dev/PyVoyant/blob/main/docs/tool-contract.md).
