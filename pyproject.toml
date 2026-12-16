@@ -14,7 +14,7 @@ authors = [{ name = "Matteo Panzacchi" }]
 keywords = ["mcp", "model-context-protocol", "ai-agent", "debugging", "diagnostics", "py-spy"]
 # The CPython versions listed are the ones the server's unit tests run on in CI.
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",

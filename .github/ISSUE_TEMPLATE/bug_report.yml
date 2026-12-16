@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The project is pre-alpha. What the server can do depends on the environment
+        The project is alpha. What the server can do depends on the environment
         (kernel, container runtime, privileges, CPython build), so the details below are
         what make a report reproducible. Do not paste secrets: captured variables and command lines
         can contain them.

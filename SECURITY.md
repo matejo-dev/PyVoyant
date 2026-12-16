@@ -7,7 +7,7 @@ running Python processes and reads their variables and call stacks. Anyone who c
 it has code execution and memory disclosure on the target. That capability is the
 product, not a vulnerability.
 
-The project is **pre-alpha**. In its default `observe` profile the server
+The project is **alpha**. In its default `observe` profile the server
 ([src/pyvoyant](src/pyvoyant)) lists processes and reads thread stacks, local variables
 and asyncio tasks from a target's memory; it suspends nothing. Its one injection is for
 line probes: a small loader, scheduled with `sys.remote_exec`, that runs the probe agent

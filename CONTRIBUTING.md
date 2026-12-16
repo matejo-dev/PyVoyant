@@ -3,7 +3,7 @@
 Thanks for considering a contribution. By participating you agree to the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
-**The project is pre-alpha.** The server ([src/pyvoyant](src/pyvoyant)) implements the
+**The project is alpha.** The server ([src/pyvoyant](src/pyvoyant)) implements the
 whole [tool contract](docs/tool-contract.md); the decisions behind it are in
 [docs/adr](docs/adr). The most useful contributions right now are runs on other
 environments (another kernel, another container runtime, another CPython build, the

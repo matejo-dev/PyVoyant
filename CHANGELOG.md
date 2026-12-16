@@ -11,6 +11,12 @@ differs from `__version__` (see `.github/workflows/release.yml`).
 
 ## [Unreleased]
 
+### Changed
+
+- **The project calls itself alpha, no longer pre-alpha** (README, CONTRIBUTING, SECURITY,
+  the bug report template and the PyPI classifier). The README's status line now says what
+  can still change: the tool contract, in any minor version before 1.0. No code changes.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
