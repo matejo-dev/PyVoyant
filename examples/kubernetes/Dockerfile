@@ -1,8 +1,9 @@
 # The server as a sidecar image, built from a clone of this repository.
 # Build context: the repository root.
 #   docker build -f examples/kubernetes/Dockerfile -t pyvoyant-sidecar .
-# Its own CPython is independent of the target's: what runs in a target is started with
-# the target's own interpreter.
+# CPython 3.14, the version tasks and probes need in a target: where the kernel's Yama
+# module restricts tracing, the server acts with its own interpreter, which must be the
+# target's major and minor version (docs/adr/0006).
 FROM python:3.14-slim
 WORKDIR /build
 COPY requirements.txt pyproject.toml README.md LICENSE ./
