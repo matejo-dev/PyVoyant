@@ -8,10 +8,12 @@ about. What it promises (docs/tool-contract.md, "Observe: line probes"):
 
 - A value is rendered by value only if its type is exactly a built-in one, with that
   type's own methods, or one of the standard library's value types (Decimal and the
-  datetime module's), through the methods the interpreter itself implements for them
-  in C; any other object shows its type name and the attributes stored in its instance
-  dictionary or slots, read through the type's own descriptors, never by attribute
-  lookup. No method written in Python is ever called on a value.
+  datetime module's, deque), through the methods the interpreter itself implements for
+  them in C; any other object shows its type name and the attributes stored in its
+  instance dictionary or slots, read through the type's own descriptors, never by
+  attribute lookup. An instance of a subclass of a built-in container also shows what
+  it holds, read with the built-in type's own methods, not the subclass's. No method
+  written in Python is ever called on a value.
 - Every limit is enforced here, so that it holds when the server has gone away: expiry,
   number of captures, interval, number of probes, install rate, bytes waiting on disk.
 - After a capture the line is switched off (DISABLE), and this agent's own thread
@@ -166,7 +168,13 @@ def render(value, entries, depth=0):
     return _object(value, kind, entries, depth) if shown is None else shown
 
 
-def _container(value, kind, marks, entries, depth):
+def _container(value, kind, marks, entries, depth, walk=None):
+    """Text for what ``value`` holds as a ``kind``, an exact built-in container type.
+
+    ``value`` is a ``kind`` or an instance of a subclass of it: it is read with
+    ``kind``'s own methods, so what a subclass does in ``__iter__`` or ``items`` never runs.
+    For a container that is not built in, ``walk`` is its own way to be read (see _standard).
+    """
     opening, closing = marks
     if depth >= MAX_DEPTH:
         return opening + "..." + closing
@@ -180,7 +188,7 @@ def _container(value, kind, marks, entries, depth):
                 shown = REDACTED if _secret(key, entries) else render(item, entries, depth + 1)
                 parts.append(render(key, entries, depth + 1) + ": " + shown)
         else:
-            for item in value:
+            for item in (walk or kind.__iter__)(value):
                 if len(parts) == MAX_ENTRIES:
                     parts.append(CUT)
                     break
@@ -225,6 +233,9 @@ def _standard(value, kind, entries, depth):
         if key is None:
             return None
         return "zoneinfo.ZoneInfo(key=" + render(key.__get__(value, kind), entries, depth + 1) + ")"
+    if module == "collections" and name == "deque":
+        walk = _native(kind, "__iter__", _SLOT)
+        return None if walk is None else _container(value, kind, ("deque([", "])"), entries, depth, walk)
     if module == "decimal" and name == "Decimal":
         shown = _native(kind, "__repr__", _SLOT)
         if shown is None:
@@ -305,10 +316,43 @@ def fields(value, kind):
     return found
 
 
+def _held(value, kind, entries, depth):
+    """What an instance of a subclass of a built-in container holds, as text, else None.
+
+    A named tuple is shown with the names its class lists in ``_fields``, read from the
+    class's namespace: ``base='EUR', quote='SEK'``. Any other subclass shows what it holds
+    as the built-in type would: ``{'a': 1}`` for a defaultdict.
+    """
+    for klass in _mro(kind):
+        marks = _marks(klass)
+        if marks is not None:
+            break
+    else:
+        return None
+    if klass is tuple:
+        for owner in _mro(kind):
+            names = _own_names(owner).get("_fields")
+            if type(names) is not tuple or len(names) != tuple.__len__(value):
+                continue
+            parts = []
+            for name, item in zip(names, tuple.__iter__(value), strict=True):  # same length, checked above
+                if type(name) is not str:
+                    break
+                if len(parts) == MAX_ENTRIES:
+                    parts.append(CUT)
+                    return ", ".join(parts)
+                shown = REDACTED if _secret(name, entries) else render(item, entries, depth + 1)
+                parts.append(name + "=" + shown)
+            else:
+                return ", ".join(parts)
+    return _container(value, klass, marks, entries, depth)
+
+
 def _object(value, kind, entries, depth):
     name = _type_name(kind)
     if depth >= MAX_DEPTH:
         return "<" + name + ">"
+    held = _held(value, kind, entries, depth)
     parts = []
     for attribute, item in fields(value, kind):
         if len(parts) == MAX_ENTRIES:
@@ -316,7 +360,8 @@ def _object(value, kind, entries, depth):
             break
         shown = REDACTED if _secret(attribute, entries) else render(item, entries, depth + 1)
         parts.append(attribute + "=" + shown)
-    return "<" + name + (" " + ", ".join(parts) if parts else "") + ">"
+    stored = ", ".join(parts)
+    return "<" + " ".join(part for part in (name, held, stored) if part) + ">"
 
 
 def variables(frame, entries):

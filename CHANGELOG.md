@@ -26,6 +26,17 @@ differs from `__version__` (see `.github/workflows/release.yml`).
   [value rules](docs/tool-contract.md#values-read-from-a-target) and
   [ADR-0007](docs/adr/0007-probes-show-standard-money-and-time-types.md).
 
+- **A probe shows what `defaultdict`, `Counter`, `OrderedDict`, named tuples and
+  `deque` hold.** A capture showed an instance of a subclass of a built-in container as
+  its type name and stored attributes only: `<defaultdict>`, `<Pair>`. It now also
+  shows the content, `<defaultdict {'a': 1}>`, and a named tuple with its field names,
+  `<Pair base='EUR', quote='SEK'>`; a `collections.deque` reads `deque([1, 'x'])`. The
+  content is read with the built-in type's own methods, never the subclass's: still no
+  code of the target runs, and what is shown is what the object stores, in the order
+  the built-in type keeps. See the contract's
+  [value rules](docs/tool-contract.md#values-read-from-a-target) and
+  [ADR-0008](docs/adr/0008-probes-show-what-container-subclasses-hold.md).
+
 ### Changed
 
 - **The project calls itself alpha, no longer pre-alpha** (README, CONTRIBUTING, SECURITY,
