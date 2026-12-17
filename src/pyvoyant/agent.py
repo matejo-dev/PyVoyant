@@ -7,9 +7,11 @@ imports only the standard library, and must keep working in a process it knows n
 about. What it promises (docs/tool-contract.md, "Observe: line probes"):
 
 - A value is rendered by value only if its type is exactly a built-in one, with that
-  type's own methods; any other object shows its type name and the attributes stored in
-  its instance dictionary or slots, read through the type's own descriptors, never by
-  attribute lookup. No method of a value is ever called.
+  type's own methods, or one of the standard library's value types (Decimal and the
+  datetime module's), through the methods the interpreter itself implements for them
+  in C; any other object shows its type name and the attributes stored in its instance
+  dictionary or slots, read through the type's own descriptors, never by attribute
+  lookup. No method written in Python is ever called on a value.
 - Every limit is enforced here, so that it holds when the server has gone away: expiry,
   number of captures, interval, number of probes, install rate, bytes waiting on disk.
 - After a capture the line is switched off (DISABLE), and this agent's own thread
@@ -61,11 +63,14 @@ REDACTED = "<redacted>"
 _M = getattr(sys, "monitoring", None)
 _GETSET = types.GetSetDescriptorType
 _MEMBER = types.MemberDescriptorType
+_SLOT = types.WrapperDescriptorType  # what a type written in C has for __repr__
+_METHOD = types.MethodDescriptorType  # what a type written in C has for a method
 # The type's own descriptors, called directly: an attribute lookup on a class could
 # reach a metaclass property, which is code of the target.
 _qualname = type.__dict__["__qualname__"].__get__
 _mro = type.__dict__["__mro__"].__get__
 _namespace = type.__dict__["__dict__"].__get__
+_module = type.__dict__["__module__"].__get__
 
 # State. This module object lives in sys.modules under MODULE_NAME for the lifetime of
 # the target, so that every later injection finds the probes already armed.
@@ -157,7 +162,8 @@ def render(value, entries, depth=0):
     marks = _marks(kind)
     if marks is not None:
         return _container(value, kind, marks, entries, depth)
-    return _object(value, kind, entries, depth)
+    shown = _standard(value, kind, entries, depth)
+    return _object(value, kind, entries, depth) if shown is None else shown
 
 
 def _container(value, kind, marks, entries, depth):
@@ -184,6 +190,80 @@ def _container(value, kind, marks, entries, depth):
     if kind is tuple and len(parts) == 1:
         return "(" + parts[0] + ",)"
     return opening + ", ".join(parts) + closing
+
+
+def _native(kind, name, expected):
+    """The type's own ``name`` if the interpreter created it for a type written in C.
+
+    ``expected`` is the kind of descriptor such a type has there. A class written in
+    Python has a function or a property instead, and that is never called.
+    """
+    found = _own_names(kind).get(name)
+    # __objclass__: a descriptor borrowed from another C type would refuse this value.
+    return found if type(found) is expected and found.__objclass__ is kind else None
+
+
+def _standard(value, kind, entries, depth):
+    """Text for a value of the standard library's money and time types, else None.
+
+    The type is recognised by the name it gives itself, so the agent imports neither
+    ``decimal`` nor ``datetime`` into a target that may not use them, and may have a
+    file of its own under such a name. The name alone proves nothing: the value is
+    shown only through descriptors that are the C kind (see _native), looked up in the
+    type's own namespace. A subclass, a class of the target that takes the same name,
+    and the pure Python fallbacks of these modules are therefore any other object.
+    """
+    try:
+        module = _module(kind)
+    except Exception:  # a class created where no module name was in scope has none
+        return None
+    if type(module) is not str:
+        return None
+    name = _type_name(kind)
+    if module == "zoneinfo" and name == "ZoneInfo":
+        key = _native(kind, "key", _MEMBER)
+        if key is None:
+            return None
+        return "zoneinfo.ZoneInfo(key=" + render(key.__get__(value, kind), entries, depth + 1) + ")"
+    if module == "decimal" and name == "Decimal":
+        shown = _native(kind, "__repr__", _SLOT)
+        if shown is None:
+            return None
+        text = shown(value)
+        return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + CUT
+    if module != "datetime":
+        return None
+    shown = _native(kind, "__repr__", _SLOT)
+    if shown is None:
+        return None
+    if name == "date" or name == "timedelta":
+        return shown(value)
+    if name == "timezone":
+        # Its own text would also show its name, which can be a str subclass of the target.
+        offset = _native(kind, "utcoffset", _METHOD)
+        if offset is None:
+            return None
+        inner = render(offset(value, None), entries, depth + 1)
+        return (
+            "datetime.timezone.utc"
+            if inner == "datetime.timedelta(0)"
+            else "datetime.timezone(" + inner + ")"
+        )
+    if name == "datetime" or name == "time":
+        # With a time zone, the type's own text asks the zone for its text and its offset:
+        # code of the target. The zone is read as stored and rendered under these same
+        # rules, next to the text of a copy of the value without it.
+        zone = _native(kind, "tzinfo", _GETSET)
+        without = _native(kind, "replace", _METHOD)
+        if zone is None or without is None:
+            return None
+        stored = zone.__get__(value, kind)
+        if stored is None:
+            return shown(value)
+        return (
+            shown(without(value, tzinfo=None))[:-1] + ", tzinfo=" + render(stored, entries, depth + 1) + ")"
+        )
+    return None
 
 
 def fields(value, kind):

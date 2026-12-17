@@ -17,6 +17,7 @@ mark the old one's status accordingly.
 | [0004](0004-a-session-for-every-target.md) | Every target is reached through a session, also when only observing | Accepted | 2026-12-10 |
 | [0005](0005-windows-same-user-targets.md) | The server runs on Windows, for targets of its own user | Accepted | 2026-12-11 |
 | [0006](0006-own-interpreter-acts-on-a-target-of-its-version.md) | The server's own interpreter reads and injects into a target of its CPython version | Accepted | 2026-12-14 |
+| [0007](0007-probes-show-standard-money-and-time-types.md) | A probe shows the standard library's money and time types by value | Accepted | 2026-12-16 |
 
 ## Format
 
