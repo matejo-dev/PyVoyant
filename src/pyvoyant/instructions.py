@@ -60,8 +60,9 @@ GOTCHAS
   (get_stacks shows the paths). Prefer content to line: it survives line drift.
   A wrong file or line ends the probe as Failed, with the candidates in `error`.
 - Probes take no condition and no expression. Captured values are rendered without
-  calling the target's code: exact built-in types by value, other objects as their
-  type and stored attributes; redacted by name like get_stacks.
+  calling the target's code: exact built-in types, Decimal and the datetime types by
+  value, other objects as their type and stored attributes; redacted by name like
+  get_stacks.
 - At most 8 probes at a time and 10 installs a minute per target.
 """
 

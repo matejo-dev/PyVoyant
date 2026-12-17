@@ -5,16 +5,22 @@ the same entry point (load) is called directly, on files in a temporary director
 every behaviour is the real one except the injection itself (see test_probes_live.py).
 """
 
+import _pydecimal
 import contextlib
+import datetime
+import decimal
 import gc
+import io
 import json
 import os
 import select
 import signal
+import struct
 import sys
 import threading
 import time
 import typing
+import zoneinfo
 from itertools import pairwise
 from pathlib import Path
 
@@ -62,6 +68,54 @@ def test_long_values_are_cut_and_marked():
     assert agent.render(10**250, ()) == str(10**250)[:200] + agent.CUT
     assert agent.render(list(range(15)), ()) == "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, " + agent.CUT + "]"
     assert agent.render(dict.fromkeys(range(12), 0), ()).endswith("9: 0, " + agent.CUT + "}")
+
+
+UTC = datetime.UTC
+CET = datetime.timezone(datetime.timedelta(hours=1), "CET")
+
+
+def zone(key):
+    """A ZoneInfo read from bytes, so that the machine needs no time zone database."""
+    counts = struct.pack(">6l", 0, 0, 0, 0, 1, 4)  # one type of local time, four characters of names
+    data = b"TZif" + bytes(16) + counts + struct.pack(">lBB", 3600, 0, 0) + b"CET\x00"
+    return zoneinfo.ZoneInfo.from_file(io.BytesIO(data), key=key)
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (decimal.Decimal("0.19"), "Decimal('0.19')"),
+        (decimal.Decimal("-1E+3"), "Decimal('-1E+3')"),
+        (decimal.Decimal("NaN"), "Decimal('NaN')"),
+        (datetime.date(2026, 12, 16), "datetime.date(2026, 12, 16)"),
+        (datetime.timedelta(minutes=5), "datetime.timedelta(seconds=300)"),
+        (datetime.time(8, 30), "datetime.time(8, 30)"),
+        (datetime.time(8, 30, tzinfo=UTC), "datetime.time(8, 30, tzinfo=datetime.timezone.utc)"),
+        (datetime.datetime(2026, 12, 16, 8, 30), "datetime.datetime(2026, 12, 16, 8, 30)"),
+        (
+            datetime.datetime(2026, 12, 16, 8, 30, tzinfo=UTC),
+            "datetime.datetime(2026, 12, 16, 8, 30, tzinfo=datetime.timezone.utc)",
+        ),
+        (
+            datetime.datetime(2026, 10, 25, 2, 30, fold=1, tzinfo=CET),
+            "datetime.datetime(2026, 10, 25, 2, 30, fold=1, "
+            "tzinfo=datetime.timezone(datetime.timedelta(seconds=3600)))",
+        ),
+        (
+            datetime.datetime(2026, 12, 16, 8, 30, tzinfo=zone("Test/Zone")),
+            "datetime.datetime(2026, 12, 16, 8, 30, tzinfo=zoneinfo.ZoneInfo(key='Test/Zone'))",
+        ),
+        (zone(None), "zoneinfo.ZoneInfo(key=None)"),
+        ({"per_kg": decimal.Decimal("0.19")}, "{'per_kg': Decimal('0.19')}"),
+        ([[datetime.date(2026, 12, 16)]], "[[datetime.date(2026, 12, 16)]]"),
+    ],
+)
+def test_the_standard_librarys_money_and_time_types_are_shown_by_value(value, shown):
+    assert agent.render(value, ENTRIES) == shown
+
+
+def test_a_long_decimal_is_cut_and_marked():
+    assert agent.render(decimal.Decimal("1" * 300), ()) == "Decimal('" + "1" * 191 + agent.CUT
 
 
 class Recorder:
@@ -137,6 +191,123 @@ def test_other_objects_show_their_stored_attributes_without_running_their_code()
     sub.note = "kept"
     assert agent.render(sub, ()) == "<Listish note='kept'>"  # a subclass is any other object
     assert Recorder.calls == []
+
+
+class Money(decimal.Decimal):
+    def __repr__(self):
+        Recorder.calls.append("Decimal subclass __repr__")
+        return "repr"
+
+    __str__ = __repr__
+
+
+class Stamp(datetime.datetime):
+    def __repr__(self):
+        Recorder.calls.append("datetime subclass __repr__")
+        return "repr"
+
+    __str__ = __repr__
+
+
+class Label(str):
+    def __repr__(self):
+        Recorder.calls.append("str subclass __repr__")
+        return "repr"
+
+
+class OwnZone(datetime.tzinfo):
+    """A time zone written in Python, as pytz and dateutil have: every method is the target's code."""
+
+    def __init__(self):
+        self.label = "kept"
+
+    def utcoffset(self, when):
+        Recorder.calls.append("tzinfo utcoffset")
+        return datetime.timedelta(0)
+
+    def tzname(self, when):
+        Recorder.calls.append("tzinfo tzname")
+        return "own"
+
+    def dst(self, when):
+        Recorder.calls.append("tzinfo dst")
+        return None
+
+    def __repr__(self):
+        Recorder.calls.append("tzinfo __repr__")
+        return "repr"
+
+    __str__ = __repr__
+
+
+def test_money_and_time_values_are_shown_without_running_the_targets_code():
+    own = OwnZone()
+    named = datetime.timezone(datetime.timedelta(hours=1), Label("CET"))
+    Recorder.calls = []
+    assert (
+        agent.render(datetime.datetime(2026, 12, 16, 8, 30, tzinfo=own), ())
+        == "datetime.datetime(2026, 12, 16, 8, 30, tzinfo=<OwnZone label='kept'>)"
+    )
+    assert (
+        agent.render(datetime.time(8, 30, tzinfo=own), ())
+        == "datetime.time(8, 30, tzinfo=<OwnZone label='kept'>)"
+    )
+    assert agent.render(named, ()) == "datetime.timezone(datetime.timedelta(seconds=3600))"
+    assert agent.render(Money("1.5"), ()) == "<Money>"  # a subclass is any other object
+    assert agent.render(Stamp(2026, 12, 16), ()) == "<Stamp>"
+    assert Recorder.calls == []
+
+
+def test_a_class_that_only_takes_a_standard_name_is_any_other_object():
+    calls = []
+
+    def shown(self):
+        calls.append("__repr__ of a class named like the standard one")
+        return "repr"
+
+    impostor = type("Decimal", (), {"__module__": "decimal", "__repr__": shown})
+    borrowed = type("Decimal", (), {"__module__": "decimal", "__repr__": int.__repr__})
+    # type() takes __module__ from the caller's globals: with none there, the class has no module at all.
+    nameless = eval("type('date', (), {})", {})
+    numbered = type("date", (), {"__module__": 7, "__repr__": shown})
+    duration = type("timedelta", (), {"__module__": "datetime", "__repr__": shown})
+    zone_like = type("ZoneInfo", (), {"__module__": "zoneinfo", "key": "Test/Zone", "__repr__": shown})
+    assert agent.render(impostor(), ()) == "<Decimal>"
+    assert agent.render(borrowed(), ()) == "<Decimal>"
+    assert agent.render(nameless(), ()) == "<date>"
+    assert agent.render(numbered(), ()) == "<date>"
+    assert agent.render(duration(), ()) == "<timedelta>"
+    assert agent.render(zone_like(), ()) == "<ZoneInfo>"
+    # The module's base class for time zones is none of the types shown by value.
+    assert agent.render(datetime.tzinfo(), ()) == "<tzinfo>"
+    # The module's own fallback written in Python: its fields are shown, its methods are not run.
+    assert (
+        agent.render(_pydecimal.Decimal("0.19"), ())
+        == "<Decimal _exp=-2, _int='19', _sign=0, _is_special=False>"
+    )
+    assert calls == []
+
+
+def test_showing_a_decimal_gives_the_thread_its_decimal_context_as_its_first_decimal_operation_would():
+    """The one effect of rendering that the contract names; it fails when a CPython release removes it."""
+    precisions = []
+
+    def first_use(render_before):
+        if render_before:
+            agent.render(decimal.Decimal("1.5"), ())
+        decimal.DefaultContext.prec = default + 5  # a new thread's context is a copy of this one
+        precisions.append(decimal.getcontext().prec)
+
+    default = decimal.DefaultContext.prec
+    try:
+        for render_before in (False, True):
+            thread = threading.Thread(target=first_use, args=(render_before,))
+            thread.start()
+            thread.join()
+            decimal.DefaultContext.prec = default
+    finally:
+        decimal.DefaultContext.prec = default
+    assert precisions == [default + 5, default]
 
 
 def test_a_types_own_hash_and_equality_are_never_run():

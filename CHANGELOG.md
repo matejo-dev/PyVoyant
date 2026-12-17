@@ -11,6 +11,21 @@ differs from `__version__` (see `.github/workflows/release.yml`).
 
 ## [Unreleased]
 
+### Added
+
+- **A probe shows `Decimal`, dates, times and durations by value.** A capture showed the
+  standard library's money and time types as a bare type name (`per_kg=<Decimal>`,
+  `valid_to=<datetime>`), which hid the amounts and the deadlines of the service being
+  observed. They now read as Python writes them: `Decimal('0.19')`,
+  `datetime.datetime(2026, 12, 16, 8, 30, tzinfo=datetime.timezone.utc)`,
+  `datetime.timedelta(seconds=300)`; a `zoneinfo.ZoneInfo` shows its key. Still no code
+  of the target runs, and nothing is imported into it: only what the interpreter
+  implements in C for exactly these types is used, and a time zone written in Python is
+  shown as any other object, not asked for its offset. `get_stacks` is unchanged: its
+  values are read from outside the process by py-spy. See the contract's
+  [value rules](docs/tool-contract.md#values-read-from-a-target) and
+  [ADR-0007](docs/adr/0007-probes-show-standard-money-and-time-types.md).
+
 ### Changed
 
 - **The project calls itself alpha, no longer pre-alpha** (README, CONTRIBUTING, SECURITY,

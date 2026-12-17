@@ -163,6 +163,20 @@ reader as `+bigint` (or `-bigint`, not tested). Nothing runs in the target.
   own text rendering, which would call the elements' methods, is never used;
 - an `int` beyond 4000 bits shows as `+bigint` or `-bigint`, like `get_stacks` shows
   one too large for its reader; the digits of a smaller one are cut at 200 characters;
+- the standard library's money and time types are rendered by value too
+  ([ADR-0007](adr/0007-probes-show-standard-money-and-time-types.md)): `decimal.Decimal`,
+  and `datetime`'s `date`, `time`, `datetime`, `timedelta` and `timezone`, as Python
+  writes them (`Decimal('0.19')`, `datetime.date(2026, 12, 16)`), and a
+  `zoneinfo.ZoneInfo` by its key. Only what the interpreter implements in C for exactly
+  these types is used, and the agent imports none of these modules into the target: a
+  subclass, a class of the target that has the same name, and the pure Python fallbacks
+  of these modules are any other object. A time zone is read as stored and rendered
+  under these same rules, never asked for its offset or its name: one written in Python
+  (as pytz and dateutil have) shows its type and stored attributes, and the name given
+  to a `timezone` is not shown. A `Decimal` is cut at 200 characters. Showing one reads
+  the decimal context of the thread that runs the probed line, which creates that
+  context, a copy of `decimal.DefaultContext`, if the thread had none: what the
+  thread's first decimal operation would do;
 - any other object shows its type name and the attributes stored in its instance
   dictionary or slots, read without attribute lookup;
 - code the target itself registered process-wide can still run while a capture is
