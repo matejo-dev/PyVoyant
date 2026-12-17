@@ -1129,8 +1129,8 @@ same shapes; this is what differs. Measured on Windows 11 x64 with CPython 3.14.
   than the user, SYSTEM and the Administrators can reach that folder or what is made in it;
   otherwise `attach` reports them unavailable and names who can (an installed tool may
   grant itself access to the user's folder). Whether the target disabled remote debugging is read from its
-  command line only (`-X disable-remote-debug`): another process's environment cannot
-  be read, so with `PYTHON_DISABLE_REMOTE_DEBUG` set, `attach` offers probes and
+  command line only (`-X disable-remote-debug`): no documented call offers another
+  process's environment and the server does not read it, so with `PYTHON_DISABLE_REMOTE_DEBUG` set, `attach` offers probes and
   `set_probe` ends `Failed` with "remote debugging is disabled in the target".
 - **A line that runs continuously.** The probe's agent waits on files and timers, and
   while another thread runs Python each wait costs about one 15.6 ms timer tick to get

@@ -18,8 +18,11 @@ From the repository root:
 docker build -f examples/kubernetes/Dockerfile -t pyvoyant-sidecar .
 ```
 
-Push it where the cluster pulls images from, and put that name in `pod.yaml`. The image's
-CPython does not have to match the target's.
+Push it where the cluster pulls images from, and put that name in `pod.yaml`. The image
+runs CPython 3.14. Reading stacks does not depend on that; where the node's kernel
+restricts tracing (`kernel.yama.ptrace_scope` 1, Ubuntu's default), listing tasks and
+probes need the image's CPython to be the target's major and minor version
+([ADR-0006](../../docs/adr/0006-own-interpreter-acts-on-a-target-of-its-version.md)).
 
 ## 2. Add the sidecar to the pod
 
