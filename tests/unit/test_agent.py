@@ -6,6 +6,7 @@ every behaviour is the real one except the injection itself (see test_probes_liv
 """
 
 import _pydecimal
+import collections
 import contextlib
 import datetime
 import decimal
@@ -189,7 +190,117 @@ def test_other_objects_show_their_stored_attributes_without_running_their_code()
     assert agent.render(Shadowing(), ()) == "<Shadowing>"
     sub = Listish([1, 2])
     sub.note = "kept"
-    assert agent.render(sub, ()) == "<Listish note='kept'>"  # a subclass is any other object
+    assert (
+        agent.render(sub, ()) == "<Listish [1, 2] note='kept'>"
+    )  # read as a list, not through its own methods
+    assert Recorder.calls == []
+
+
+Pair = collections.namedtuple("Pair", "base quote")
+
+
+class Login(typing.NamedTuple):
+    user: str
+    password: str
+
+
+class Lookup(dict):
+    """A dict whose every way of being read is the target's code."""
+
+    def items(self):
+        Recorder.calls.append("dict subclass items")
+        return [].__iter__()
+
+    def __iter__(self):
+        Recorder.calls.append("dict subclass __iter__")
+        return [].__iter__()
+
+    def __getitem__(self, key):
+        Recorder.calls.append("dict subclass __getitem__")
+        return 0
+
+    def __missing__(self, key):
+        Recorder.calls.append("dict subclass __missing__")
+        return 0
+
+    def __repr__(self):
+        Recorder.calls.append("dict subclass __repr__")
+        return "repr"
+
+
+class Point(tuple):
+    _fields = ("x", "y")
+
+    def __iter__(self):
+        Recorder.calls.append("tuple subclass __iter__")
+        return [].__iter__()
+
+    def __len__(self):
+        Recorder.calls.append("tuple subclass __len__")
+        return 0
+
+    def __getitem__(self, index):
+        Recorder.calls.append("tuple subclass __getitem__")
+        return 0
+
+
+class Members(frozenset):
+    def __iter__(self):
+        Recorder.calls.append("frozenset subclass __iter__")
+        return [].__iter__()
+
+
+class Queue(collections.deque):
+    def __iter__(self):
+        Recorder.calls.append("deque subclass __iter__")
+        return [].__iter__()
+
+
+def moved():
+    ordered = collections.OrderedDict(a=1, b=2)
+    ordered.move_to_end("a")
+    return ordered
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (Pair("EUR", "SEK"), "<Pair base='EUR', quote='SEK'>"),
+        (Login("ada", "hidden"), "<Login user='ada', password=<redacted>>"),
+        (collections.defaultdict(int, {"a": 1}), "<defaultdict {'a': 1}>"),
+        (collections.Counter("aab"), "<Counter {'a': 2, 'b': 1}>"),
+        # In the order the dict itself stores, which move_to_end does not change.
+        (moved(), "<OrderedDict {'a': 1, 'b': 2}>"),
+        (collections.defaultdict(int, {"token": 1}), "<defaultdict {'token': <redacted>}>"),
+        (collections.deque([1, "x"], maxlen=5), "deque([1, 'x'])"),
+        (collections.deque(), "deque([])"),
+        (collections.deque(range(12)), "deque([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, " + agent.CUT + "])"),
+        ([[collections.deque([1])]], "[[deque([...])]]"),
+        ([[collections.Counter("a")]], "[[<Counter>]]"),
+        (
+            {"by_lane": collections.defaultdict(list, {"GOT-HAM": [1]})},
+            "{'by_lane': <defaultdict {'GOT-HAM': [...]}>}",
+        ),
+        (type("Many", (tuple,), {"_fields": tuple(f"f{n}" for n in range(12))})(range(12)), None),
+        (type("Short", (tuple,), {"_fields": ("only",)})((1, 2)), "<Short (1, 2)>"),  # names that do not fit
+        (type("Odd", (tuple,), {"_fields": ("a", 2)})((1, 2)), "<Odd (1, 2)>"),  # a name that is no str
+        (type("Single", (tuple,), {})((1,)), "<Single (1,)>"),
+    ],
+)
+def test_a_subclass_of_a_built_in_container_and_a_deque_show_what_they_hold(value, shown):
+    if shown is None:
+        shown = "<Many " + ", ".join(f"f{n}={n}" for n in range(10)) + ", " + agent.CUT + ">"
+    assert agent.render(value, ENTRIES) == shown
+
+
+def test_what_a_container_subclass_holds_is_read_without_running_its_code():
+    lookup = Lookup(a=1)
+    lookup.note = "kept"
+    Recorder.calls = []
+    assert agent.render(lookup, ()) == "<Lookup {'a': 1} note='kept'>"
+    assert agent.render(Point((1, 2)), ()) == "<Point x=1, y=2>"
+    assert agent.render(Members({1}), ()) == "<Members frozenset({1})>"
+    assert agent.render(Queue([1]), ()) == "<Queue>"  # a subclass of deque is any other object
     assert Recorder.calls == []
 
 

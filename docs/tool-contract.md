@@ -179,6 +179,17 @@ reader as `+bigint` (or `-bigint`, not tested). Nothing runs in the target.
   thread's first decimal operation would do;
 - any other object shows its type name and the attributes stored in its instance
   dictionary or slots, read without attribute lookup;
+- an instance of a subclass of `list`, `tuple`, `dict`, `set` or `frozenset` also shows,
+  after its type name, what it holds
+  ([ADR-0008](adr/0008-probes-show-what-container-subclasses-hold.md)):
+  `<defaultdict {'a': 1}>`, `<Counter {'a': 2, 'b': 1}>`. It is read with the built-in
+  type's own methods, never the subclass's, so it is what the object stores, not what
+  its methods would answer, and in the order the built-in type keeps: an `OrderedDict`
+  reordered with `move_to_end` still shows the order of insertion. A named tuple shows
+  its values under the names its class lists in `_fields`:
+  `<Pair base='EUR', quote='SEK'>`. A `collections.deque` shows as `deque([1, 'x'])`,
+  recognised and read like the money and time types above; a subclass of it shows no
+  content;
 - code the target itself registered process-wide can still run while a capture is
   taken: audit hooks, signal handlers, finalizers run by the garbage collector. The
   contract cannot prevent that and does not claim to.
