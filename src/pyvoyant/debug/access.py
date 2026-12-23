@@ -18,7 +18,7 @@ from pathlib import Path
 
 from pyvoyant.host import WINDOWS
 from pyvoyant.peer import CAP_SYS_PTRACE, effective_capabilities, yama_scope
-from pyvoyant.procfs import parse_start_ticks
+from pyvoyant.procfs import DELETED, parse_start_ticks
 
 _INTERPRETER = re.compile(r"python[\d.]*")
 
@@ -103,6 +103,11 @@ def target_interpreter(pid: int, proc: str | os.PathLike[str] = "/proc") -> str:
         path = os.readlink(Path(proc) / str(pid) / "exe")
     except OSError as error:
         raise ValueError(f"its executable cannot be read ({error.strerror})") from error
+    if path.endswith(DELETED):
+        raise ValueError(
+            "its python executable is no longer on disk (replaced by an upgrade?), and it has to "
+            "drive the attach. Restart the process to debug it"
+        )
     if not _INTERPRETER.fullmatch(os.path.basename(path)):
         raise ValueError(
             "it does not run a python executable (an interpreter embedded in another "

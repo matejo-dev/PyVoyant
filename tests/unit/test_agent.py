@@ -10,6 +10,7 @@ import collections
 import contextlib
 import datetime
 import decimal
+import enum
 import gc
 import io
 import json
@@ -487,6 +488,44 @@ def test_nesting_stops_at_two_levels_and_names_are_redacted_at_every_level():
     for number in range(12):
         setattr(many, f"a{number}", number)
     assert agent.render(many, ()).endswith("a9=9, " + agent.CUT + ">")
+
+
+class Header(enum.StrEnum):
+    AUTHORIZATION = "Authorization"
+
+    def __str__(self):
+        Recorder.calls.append("enum __str__")
+        return "harmless"
+
+
+class Name(str):
+    __slots__ = ()
+
+    def __str__(self):
+        Recorder.calls.append("str subclass __str__")
+        return "harmless"
+
+    lower = replace = __str__
+
+
+class RawName(bytes):
+    def decode(self, *_):
+        Recorder.calls.append("bytes subclass decode")
+        return "harmless"
+
+
+@pytest.mark.parametrize(
+    "key", [b"authorization", b"\xffAuthorization", Header.AUTHORIZATION, Name("password"), RawName(b"token")]
+)
+def test_a_key_is_redacted_whatever_kind_of_text_it_is_without_running_its_code(key):
+    Recorder.calls = []
+    shown = agent.render({key: "hidden"}, (*ENTRIES, "authorization"))
+    assert shown.endswith(": <redacted>}")
+    assert Recorder.calls == []
+
+
+def test_a_key_that_is_no_text_or_not_on_the_list_is_not_redacted():
+    assert agent.render({b"accept": 1, 5: 2, ("token",): 3}, ENTRIES) == "{b'accept': 1, 5: 2, ('token',): 3}"
 
 
 def test_a_frames_variables_mark_arguments_and_are_bounded():

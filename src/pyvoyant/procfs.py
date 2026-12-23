@@ -12,6 +12,9 @@ from typing import Any
 COMMAND_LINE_LIMIT = 1000
 PASSWD_LIMIT = 1024 * 1024
 _USER_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\$?")
+# What the kernel appends to the path of a mapped file, or of an executable, that was removed or
+# replaced on disk: an upgrade of Python does it to every process that is running it.
+DELETED = " (deleted)"
 _INTERPRETER = re.compile(r"(^|/)(python[\d.]*|libpython[\d.]+[a-z]*\.so[\d.]*)$")
 
 
@@ -135,7 +138,7 @@ class ProcFs:
             return None
         for row in maps.splitlines():
             columns = row.split(None, 5)
-            if len(columns) == 6 and _INTERPRETER.search(columns[5].strip()):
+            if len(columns) == 6 and _INTERPRETER.search(columns[5].strip().removesuffix(DELETED)):
                 return True
         return False
 

@@ -97,8 +97,8 @@ def _attach_obstacle(session: Session) -> str | None:
         return None
     return (
         f"debug_attach is refused: process {session.pid} runs CPython {session.python_version}. "
-        "Before 3.14 debugpy injects its debugger with gdb or lldb, which stop the target while "
-        "they inject, and neither is installed next to the server. Use debug_launch."
+        "Before 3.14 debugpy injects its debugger with gdb, which stops the target while it "
+        "injects, and gdb is not installed next to the server. Use debug_launch."
     )
 
 
@@ -111,7 +111,7 @@ def capability(session: Session) -> dict[str, Any]:
         try:
             access.target_interpreter(session.pid)
         except ValueError as error:
-            reason = f"debug_attach is refused: process {session.pid} {error}."
+            reason = f"debug_attach is refused: process {session.pid}: {error}."
     reason = reason or _attach_obstacle(session)
     return {"available": True} if reason is None else {"available": False, "reason": reason}
 
@@ -341,7 +341,7 @@ def register(server: MCPServer, sessions: SessionManager, hub: Hub) -> None:
         try:
             python = access.target_interpreter(pid)
         except ValueError as error:
-            raise ToolFailure(f"debug_attach is refused: process {pid} {error}.") from None
+            raise ToolFailure(f"debug_attach is refused: process {pid}: {error}.") from None
         session = await sessions.open(pid)
         if session.debugger is not None:
             return session.info(with_capabilities=True)

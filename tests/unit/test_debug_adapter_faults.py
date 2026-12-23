@@ -121,6 +121,13 @@ async def test_odd_answers_are_shown_as_they_are_and_refusals_change_nothing(fak
         assert status["state"] == "Exited"
 
 
+async def test_an_exception_whose_target_ran_on_meanwhile_is_not_reported(fake_adapter, tmp_path):
+    fake_adapter("runs-on")
+    async with debug_client() as client:
+        await call(client, "debug_test", target="x", cwd=str(tmp_path), python=sys.executable)
+        assert "resumed while this call ran" in await error(client, "get_exception_info")
+
+
 async def test_child_processes_that_cannot_be_reached_get_no_session(fake_adapter, tmp_path, caplog):
     caplog.set_level(logging.WARNING, logger="pyvoyant")
     fake_adapter("children")
@@ -175,8 +182,8 @@ def _parent(pid: int) -> int:
 
 @pytest.fixture
 def any_version(monkeypatch):
-    """Before CPython 3.14 the server refuses an attach without gdb or lldb; the scripted
-    adapter needs neither, so the refusal is lifted for it."""
+    """Before CPython 3.14 the server refuses an attach without gdb; the scripted
+    adapter does not need it, so the refusal is lifted for it."""
     monkeypatch.setattr(tools, "injection_tool_missing", lambda: False)
 
 
@@ -191,7 +198,7 @@ def sleeper():
     ("printed", "said"),
     [
         ("something else went wrong", "Its injector stopped with an error."),
-        ("/bin/sh: 1: gdb: not found", "neither is installed here."),
+        ("/bin/sh: 1: gdb: not found", "it is not installed here."),
         ('"Remote debugging is not enabled in the remote process"', "so sys.remote_exec refused."),
         ('"Remote debugging support has not been compiled in"', "so sys.remote_exec refused."),
     ],
@@ -205,6 +212,14 @@ async def test_a_failed_injection_is_reported_at_once_with_its_cause(
         assert f"debugpy could not load its debugger into process {sleeper.pid}." in refused
         assert refused.endswith(said)
         assert (await call(client, "session_status"))["mode"] == "Observe"
+
+
+@pytest.mark.parametrize(("installed", "missing"), [("lldb", True), ("gdb", False)])
+def test_only_gdb_counts_as_a_way_to_inject_before_314(monkeypatch, installed, missing):
+    monkeypatch.setattr(
+        engine.shutil, "which", lambda name: f"/usr/bin/{name}" if name == installed else None
+    )
+    assert engine.injection_tool_missing() is missing
 
 
 # Where debugpy can attach here (CPython 3.14, or gdb installed), test_debug_profile.py
