@@ -38,7 +38,7 @@ jobs:
           # 3.12, 3.13 and 3.14 measure it in full.
           - python: "3.11"
             omit: "*/pyvoyant/winapi.py,*/pyvoyant/agent.py"
-          # Before 3.14 debugpy attaches through gdb or lldb. One version gets gdb, so
+          # Before 3.14 debugpy attaches through gdb. One version gets gdb, so
           # that the attach through it is tested; the others test the refusal without.
           - python: "3.12"
             injector: gdb

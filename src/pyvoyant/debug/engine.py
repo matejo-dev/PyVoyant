@@ -99,18 +99,32 @@ from debugpy.adapter.__main__ import main
 main()
 """
 
+# Run in a process the debugger attached to, before anything else is asked of it. debugpy
+# replaces the functions that start processes there, so that each Python child connects to the
+# adapter and waits to be told to go; but for an attach by process id the adapter tells nobody
+# (clients.py, notify_of_subprocess), and those functions stay replaced after a detach. Without
+# this, no child started with subprocess, multiprocessing's spawn or os.fork ever ran again,
+# also once the session was closed. debugpy has no setting for it on this path: its injector
+# does not pass "subProcess" on (server/cli.py, attach_to_pid). Every replaced function asks this
+# one whether to act (pydev_monkey.py), so it is answered here, for as long as the process lives.
+LEAVE_CHILDREN_ALONE = (
+    "__import__('_pydev_bundle.pydev_monkey', fromlist=['_'])._get_apply_arg_patching = lambda: False"
+)
+
 _REASONS = {"function breakpoint": "FunctionBreakpoint", "data breakpoint": "DataBreakpoint"}
 INJECT_FAILED = "Attach to PID failed"
 
 
 def injection_tool_missing() -> bool:
-    """Whether debugpy has no program to inject with on CPython older than 3.14 (from its source).
+    """Whether debugpy has no program to inject with on CPython older than 3.14.
 
-    On Windows it injects with a DLL of its own: tests/unit/test_windows_live.py attaches on
-    every CPython it runs on."""
+    On Linux that program is gdb: debugpy 1.8.22 turns to lldb only when asked to, and an
+    attach through lldb alone did not work (docs/tool-contract.md). On Windows it injects
+    with a DLL of its own: tests/unit/test_windows_live.py attaches on every CPython it
+    runs on."""
     if WINDOWS:
         return False
-    return shutil.which("gdb") is None and shutil.which("lldb") is None
+    return shutil.which("gdb") is None
 
 
 def debugpy_home() -> str | None:
@@ -674,6 +688,9 @@ class Debugger:
             except DapError as error:
                 raise ToolFailure(f"The debugger refused to start: {error}") from None
             raise ToolFailure("The debugger started without asking for its configuration.")
+        if self.kind == "attach":
+            # NOTE: a child started between the injection and this request still waits forever.
+            await self._ask("evaluate", {"expression": LEAVE_CHILDREN_ALONE, "context": "repl"}, check=False)
         for file in sorted({b.file for b in self.breakpoints.values() if b.file is not None}):
             await self._sync_file(file)
         if any(b.function_name is not None for b in self.breakpoints.values()):
@@ -784,8 +801,8 @@ class Debugger:
             )
         if "gdb: not found" in text:
             why.append(
-                "debugpy's other way in (before CPython 3.14 its only one) is gdb or lldb, which "
-                "stop the target while they inject, and neither is installed here."
+                "debugpy's other way in (before CPython 3.14 its only one) is gdb, which stops "
+                "the target while it injects, and it is not installed here."
             )
         reason = " ".join(why) or "Its injector stopped with an error."
         return f"debugpy could not load its debugger into process {self.pid}. {reason}"
@@ -1122,10 +1139,12 @@ class Debugger:
 
     async def exception_info(self, thread_id: int | None) -> dict[str, Any] | None:
         self._require_stopped()
+        generation = self._generation
         thread = await self.known_thread(thread_id)
         if not self.stop or self.stop.get("reason") != "Exception" or self.stop.get("threadId") != thread:
             return None
         body = await self._ask("exceptionInfo", {"threadId": thread})
+        self._still(generation)
         details = body.get("details") or {}
         type_name = str(details.get("typeName") or body.get("exceptionId") or "")
         shown: dict[str, Any] = {

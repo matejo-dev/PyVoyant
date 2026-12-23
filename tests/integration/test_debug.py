@@ -136,7 +136,7 @@ async def test_attach_to_a_process_of_this_container_and_user(client, sleeper):
         return
     if VERSION < (3, 14):
         refused = await error(client, "debug_attach", pid=sleeper.pid)
-        assert "Before 3.14 debugpy injects its debugger with gdb or lldb" in refused
+        assert "Before 3.14 debugpy injects its debugger with gdb" in refused
         return
     # Without Yama, a process of the server's own user needs no CAP_SYS_PTRACE (measured).
     info = await call(client, "debug_attach", pid=sleeper.pid)

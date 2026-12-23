@@ -42,6 +42,7 @@ pytestmark = [
 
 APP = Path(__file__).parent / "targets" / "app.py"
 SOURCE = APP.read_text(encoding="utf-8").splitlines()
+STARTS_CHILDREN = APP.with_name("parent.py")
 
 DEBUG_TOOLS = {
     "debug_launch",
@@ -87,7 +88,7 @@ IDEMPOTENT = {
 }
 
 needs_314 = pytest.mark.skipif(
-    sys.version_info < (3, 14), reason="before CPython 3.14 debugpy attaches with gdb or lldb"
+    sys.version_info < (3, 14), reason="before CPython 3.14 debugpy attaches with gdb"
 )
 
 
@@ -710,7 +711,7 @@ async def test_attach_is_refused_where_it_cannot_work_and_terminate_ends_an_obse
 
 @pytest.mark.skipif(
     not injection_tool_missing() or sys.version_info >= (3, 14),
-    reason="needs CPython < 3.14 without gdb/lldb",
+    reason="needs CPython < 3.14 without gdb",
 )
 async def test_before_314_without_an_injector_attach_is_refused_before_it_is_tried():
     target = start(str(APP), "forever")
@@ -718,7 +719,7 @@ async def test_before_314_without_an_injector_attach_is_refused_before_it_is_tri
         async with debug_client() as client:
             observed = await call(client, "attach", pid=target.pid)
             reason = observed["capabilities"]["debugger"]["reason"]
-            assert "gdb or lldb" in reason
+            assert "injects its debugger with gdb" in reason
             assert (await error(client, "debug_attach", pid=target.pid)).endswith(reason)
             assert (await call(client, "session_status"))["mode"] == "Observe"
         assert target.poll() is None
@@ -747,6 +748,37 @@ async def test_the_debugger_attaches_to_a_running_program_and_detaching_leaves_i
             assert await call(client, "close_session") == "closed"
             await anyio.sleep(0.5)
         assert target.poll() is None, "detaching left the process running"
+    finally:
+        stop_process(target)
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 14) and injection_tool_missing(),
+    reason="before CPython 3.14 debugpy attaches with gdb",
+)
+async def test_children_of_an_attached_process_run_and_still_do_after_the_detach(tmp_path):
+    target = start(str(STARTS_CHILDREN), str(tmp_path))
+
+    async def children_run():
+        ran = [tmp_path / f"{way}.ran" for way in ("subprocess", "multiprocessing", "fork")]
+        for child in ran:
+            child.unlink(missing_ok=True)
+            child.with_suffix(".ask").touch()
+        await settled(lambda: all(child.exists() for child in ran))
+        return [child.stem for child in ran if child.exists()]
+
+    try:
+        async with debug_client() as client:
+            info = await call(client, "debug_attach", pid=target.pid, timeoutMs=30000)
+            assert (info["mode"], info["state"]) == ("Debug", "Running")
+            assert await children_run() == ["subprocess", "multiprocessing", "fork"]
+            # A forked child inherits the breakpoints, but no debugger that could resume it.
+            line = 'Path(path).write_text("ran", encoding="utf-8")'
+            assert (await call(client, "set_breakpoint", file=str(STARTS_CHILDREN), content=line))["verified"]
+            assert await children_run() == ["subprocess", "multiprocessing", "fork"]
+            assert await call(client, "close_session") == "closed"
+            assert await children_run() == ["subprocess", "multiprocessing", "fork"]
+        assert target.poll() is None
     finally:
         stop_process(target)
 
@@ -1237,7 +1269,7 @@ async def test_the_script_of_an_abandoned_attach_runs_later_and_only_complains_i
 
 @pytest.mark.skipif(
     injection_tool_missing() or sys.version_info >= (3, 14),
-    reason="needs CPython < 3.14 with gdb or lldb installed (CI installs gdb for one version)",
+    reason="needs CPython < 3.14 with gdb installed (CI installs gdb for one version)",
 )
 async def test_before_314_the_attach_goes_through_gdb_which_holds_the_target_meanwhile(tmp_path):
     printed = tmp_path / "printed"

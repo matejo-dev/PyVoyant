@@ -97,9 +97,19 @@ def _normalise(name):
 
 
 def _secret(name, entries):
-    if type(name) is not str:
+    """Whether ``name`` is on the list: a ``str``, ``bytes`` (a raw HTTP header's name) or an
+    instance of a subclass of either (a ``StrEnum`` member), read with the built-in type's own
+    methods only."""
+    for klass in _mro(type(name)):
+        if klass is str:
+            text = str.__str__(name)  # an exact str, also from a subclass
+            break
+        if klass is bytes:
+            text = bytes.decode(name, "latin-1")  # any byte decodes
+            break
+    else:
         return False
-    normalised = _normalise(name)
+    normalised = _normalise(text)
     return any(entry in normalised for entry in entries)
 
 

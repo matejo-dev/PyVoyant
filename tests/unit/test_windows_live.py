@@ -286,6 +286,27 @@ async def test_the_debugger_attaches_to_a_running_program_and_detaching_leaves_i
         assert target.poll() is None, "detaching left the process running"
 
 
+async def test_children_of_an_attached_process_run_and_still_do_after_the_detach(tmp_path):
+    # The Linux twin is in test_debug_profile.py.
+    ran = [tmp_path / "subprocess.ran", tmp_path / "multiprocessing.ran"]
+
+    async def children_run():
+        for child in ran:
+            child.unlink(missing_ok=True)
+            child.with_suffix(".ask").touch()
+        await settled(lambda: all(child.exists() for child in ran))
+        return [child.stem for child in ran if child.exists()]
+
+    with running(str(APP.with_name("parent.py")), str(tmp_path)) as target:
+        async with server("debug") as client:
+            info = await call(client, "debug_attach", pid=target.pid)
+            assert (info["mode"], info["state"]) == ("Debug", "Running"), info
+            assert await children_run() == ["subprocess", "multiprocessing"]
+            assert await call(client, "close_session") == "closed"
+            assert await children_run() == ["subprocess", "multiprocessing"]
+        assert target.poll() is None
+
+
 TICKING = """\
 import sys, time
 print("ready", flush=True)

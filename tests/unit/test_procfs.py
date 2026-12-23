@@ -40,6 +40,12 @@ def test_python_is_recognised_by_what_is_mapped_not_by_the_name(proc_root, procf
     assert procfs.read(8).is_python is False
 
 
+@pytest.mark.parametrize("file", ["/usr/bin/python3.14", "/usr/lib/libpython3.14.so.1.0"])
+def test_python_is_recognised_after_an_upgrade_replaced_its_files(proc_root, procfs, file):
+    add_process(proc_root, 23, name="app", maps=f"7f00-7f01 r-xp 0 08:01 9 {file} (deleted)\n")
+    assert procfs.read(23).is_python
+
+
 def test_the_start_time_is_found_after_a_name_with_spaces_and_parentheses(proc_root, procfs):
     add_process(proc_root, 30, name="a) (b c", start=777)
     assert procfs.start_ticks(30) == 777

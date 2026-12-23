@@ -116,6 +116,14 @@ def test_a_program_that_is_not_python_cannot_drive_the_attach():
 
 
 @linux
+def test_an_interpreter_replaced_on_disk_cannot_drive_the_attach(tmp_path):
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7" / "exe").symlink_to("/usr/bin/python3.14 (deleted)")  # as the kernel shows it
+    with pytest.raises(ValueError, match=r"no longer on disk .* Restart the process"):
+        access.target_interpreter(7, tmp_path)
+
+
+@linux
 @pytest.mark.skipif(sys.platform != "linux" or os.geteuid() != 0, reason="starts a process as another user")
 def test_a_real_process_of_another_user_is_refused_by_its_uid():
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], user=1000, group=1000)

@@ -203,8 +203,11 @@ its name, lower-cased and with `-` and `_` removed, contains one of the entries 
 redaction list (`password`, `passwd`, `secret`, `token`, `apikey`, `authorization`,
 `cookie`, `credential`, `privatekey`); its value becomes `"<redacted>"`. The list can be
 extended when the server starts (`--redact`); no tool parameter turns redaction off.
+In a probe's captures a key is a name when it is a `str`, a `bytes` (a raw HTTP header's
+name) or an instance of a subclass of either (a `StrEnum` member).
 **Redaction is best-effort and by name only. It is not a privacy control:** a secret
-held under an ordinary name (`dsn`, `s`, an element of a list) is returned as it is.
+held under an ordinary name (`dsn`, `s`, an element of a list, or a name and value paired
+in a tuple, as ASGI passes headers) is returned as it is.
 For `get_stacks`, a container arrives as one rendered string whose structure cannot be
 recovered reliably: if a listed name appears anywhere in it, the whole value is redacted.
 
@@ -218,7 +221,7 @@ recovered reliably: if a listed name appears anywhere in it, the whole value is 
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `list_processes` `RO` | `pythonOnly` (true) | Array of `{ pid, parentPid, name, isPython?, user, commandLine? }`. `isPython` is decided from what the process has mapped (an interpreter binary or library), not from its name, so gunicorn and uwsgi workers count. It is absent when the server is not allowed to look (see below); `pythonOnly` leaves out only the processes known not to be Python. `user` is the name the target's own user database gives, or the number when that cannot be read. `commandLine` can contain secrets passed as arguments: it is present only if the server was started with `--allow-command-lines`, in either profile. It is cut at 1000 characters (`...` marks the cut) and absent when unreadable. |
+| `list_processes` `RO` | `pythonOnly` (true) | Array of `{ pid, parentPid, name, isPython?, user, commandLine? }`. `isPython` is decided from what the process has mapped (an interpreter binary or library), not from its name, so gunicorn and uwsgi workers count, and so does a process whose Python was replaced on disk by an upgrade (reading its stacks and tasks, probes and `debug_attach` are then unavailable, with the reason, until it is restarted). It is absent when the server is not allowed to look (see below); `pythonOnly` leaves out only the processes known not to be Python. `user` is the name the target's own user database gives, or the number when that cannot be read. `commandLine` can contain secrets passed as arguments: it is present only if the server was started with `--allow-command-lines`, in either profile. It is cut at 1000 characters (`...` marks the cut) and absent when unreadable. |
 | `attach` `I` | `pid` | `SessionInfo`. Opens a session on a running Python process and reports what it supports. **Does not touch the process**: no ptrace attach, no injection. Called again for a process that already has a session, it returns that session, with its `capabilities` as last checked: `session_status` checks them again. |
 | `list_sessions` `RO` | none | Array of `SessionInfo` without `capabilities`. |
 | `session_status` `RO` | `sessionId?` | `SessionInfo`, with `capabilities` checked again now. |
@@ -276,7 +279,7 @@ decided without touching the process, by the rules of `debug_attach`: the target
 mount and network namespace and root must be the server's; its executable must be a
 `python` binary (a renamed copy of the interpreter is refused, because debugpy has to be
 run with the target's own interpreter); its CPython must be 3.10 or later, and 3.14
-or later unless `gdb` or `lldb` is installed next to the server; and where the kernel's
+or later unless `gdb` is installed next to the server; and where the kernel's
 Yama module restricts tracing, the server must hold `CAP_SYS_PTRACE` (the process that
 injects the debugger is never the target's ancestor; with `ptrace_scope` 3 nothing may
 attach). The `reason` is the
@@ -796,7 +799,7 @@ what is still **to verify** is marked where it applies.
 | `debug_attach` | `pid`, `timeoutMs` (10000) | `SessionInfo`. Attaches the debugger to a running process, creating its session or turning its `Observe` session into a `Debug` one; probes already armed keep working. The process keeps running if the debugger is later detached. See the limits below. |
 | `debug_test` | `target` (a pytest node id or path), `args?`, `cwd?`, `python?`, `timeoutMs` (120000) | `SessionInfo` of the test run, started under the debugger. Fails at once, with the end of the output, if the run exits before the debugger is attached. Parallel test runs are not supported. |
 | `restart_debugging` `D` | `sessionId?` | `SessionInfo`. Ends the process and launches it again with the same program, arguments and `env`; keeps the session id and breakpoints, with a new `pid` and `startedAt`. Probes of the old process end as `TargetExited`; their captures stay readable. Done by the server: debugpy offers no restart. Launched sessions only. If the relaunch fails the session is left `Exited`. |
-| `set_auto_attach` `I` | `enabled` | Child processes of a **launched** process become sessions of their own. Off by default. Turning it on is refused, with the reason, unless the server was started with `--allow-auto-attach` (an option the `observe` profile refuses): it opens debugpy's unauthenticated listener, and what widens exposure is chosen when the server starts ([ADR-0001](adr/0001-one-server-profile-gated-capabilities.md)). Turning it off always works. Returns `"on"` or `"off"`. For a process reached with `debug_attach`, debugpy does not report children. |
+| `set_auto_attach` `I` | `enabled` | Child processes of a **launched** process become sessions of their own. Off by default. Turning it on is refused, with the reason, unless the server was started with `--allow-auto-attach` (an option the `observe` profile refuses): it opens debugpy's unauthenticated listener, and what widens exposure is chosen when the server starts ([ADR-0001](adr/0001-one-server-profile-gated-capabilities.md)). Turning it off always works. Returns `"on"` or `"off"`. For a process reached with `debug_attach`, debugpy does not report children: they run without a debugger (see the limits below). |
 | `get_output` `RO` | `maxChars` (10000), `sessionId?` | `{ text, truncated, state, exitCode? }`: the most recent stdout/stderr of a launched process, from a bounded buffer of 64 KiB. |
 
 Limits of `debug_attach`:
@@ -822,10 +825,23 @@ Limits of `debug_attach`:
 - On 3.14 it takes about a second and needs no other program. The interpreter
   doing the attach has to be the same Python minor version as the target (CPython's
   documented rule for injected scripts); the server always meets it (see below).
-- On older versions, or when the first attempt fails with an error, debugpy uses `gdb`
-  or `lldb`, which **stop the target** while they inject: on CPython 3.12 with gdb 16.3
+- On older versions, or when the first attempt fails with an error, debugpy uses `gdb`,
+  which **stops the target** while it injects: on CPython 3.12 with gdb 16.3
   the target was held 0.48–0.59 s in six runs, and the attach took about one second
-  (`tests/unit/test_debug_profile.py`; CI installs gdb for 3.12 only).
+  (`tests/unit/test_debug_profile.py`, which checks only that it was held; CI installs gdb
+  for 3.12 only). `lldb` alone does
+  not count: debugpy 1.8.22 turns to it only when `PYDEVD_ATTACH_PREFER_LLDB` is set, and
+  in the one attempt made that way, on 3.12, the attach never completed and the target
+  died.
+- **Children of an attached process run, without a debugger.** Left alone, debugpy makes
+  every Python child the process starts (`subprocess`, `multiprocessing`'s spawn,
+  `os.fork`) wait for a debugger that nobody sends, and goes on doing so after the
+  detach. The server switches that off in the target as soon as the debugger is loaded
+  there, for as long as the process lives (`tests/unit/test_debug_profile.py`,
+  `tests/unit/test_windows_live.py`). A child started in the instant between the two, or
+  by a process whose attach failed in between, still waits; attaching again repairs the
+  process for the children that follow (measured once). A breakpoint does not stop a
+  forked child.
 - debugpy stays loaded in the process after `close_session` (its compiled modules stay
   mapped), with none of its threads left running; the process can be attached again
   (`tests/unit/test_debug_profile.py`).
@@ -897,8 +913,8 @@ on a session that is gone:
   debugpy's injector prints that remote debugging is not enabled and then tries `gdb`.
   The tool returns that cause as an error; the session stays `Observe` and the process
   keeps running.
-- Before 3.14 the server refuses `debug_attach` up front when neither `gdb` nor `lldb`
-  is installed, instead of letting debugpy try; with `gdb` installed it attaches (see
+- Before 3.14 the server refuses `debug_attach` up front when `gdb` is not installed,
+  instead of letting debugpy try; with `gdb` installed it attaches (see
   the limits above).
 - A target whose main thread is asleep: the tool returns `debuggerPending: true` after
   `timeoutMs`, and the session becomes `Debug` by itself when the thread wakes. When the
@@ -1138,16 +1154,17 @@ same shapes; this is what differs. Measured on Windows 11 x64 with CPython 3.14.
   second where Linux captured 5 to 11. It never captures more than once per interval.
 - **Debugger.** The adapter, and everything it starts, runs in a Job Object that
   Windows closes when the server ends, however it ends. `debug_attach` works before
-  CPython 3.14 too, without gdb or lldb: debugpy injects a DLL of its own. A relative
+  CPython 3.14 too, without gdb: debugpy injects a DLL of its own. A relative
   `file` in a breakpoint on an attached process is taken from the server's working
   directory, since another process's is not documented to be readable.
 - **What is measured of the debugger.** What [What ends a debugger](#lifecycle) and
   [Observe tools in a debug session](#observe-tools-in-a-debug-session) promise is
   measured on Linux (`tests/unit/test_debug_profile.py`,
   `tests/unit/test_debug_adapter_faults.py`, `tests/unit/test_both_engines.py`, which do
-  not run on Windows). On Windows, `tests/unit/test_windows_live.py` runs four cases of
+  not run on Windows). On Windows, `tests/unit/test_windows_live.py` runs five cases of
   the debugger: a program launched through a venv launcher stops at a breakpoint; an
-  attach followed by a detach leaves the process running; an attached target stopped
+  attach followed by a detach leaves the process running; the children of an attached
+  process run, also after the detach; an attached target stopped
   when its debugger dies runs again, and the session becomes `Faulted`; a server that
   dies takes its adapter and its launched program with it. The rest is intended
   behaviour there, not measured.
@@ -1158,15 +1175,12 @@ same shapes; this is what differs. Measured on Windows 11 x64 with CPython 3.14.
 
 Each of these can change the text above.
 
-- Attaching before 3.14 with `lldb`, and with `gdb` on versions other than 3.12.
+- Attaching before 3.14 with `gdb` on versions other than 3.12.
 - A second server on one target, other `sys.monitoring` users, worker models other than
   gunicorn's sync workers and Celery's prefork pool (gevent, threaded workers).
 - Yama's modes 2 and 3 (mode 1 is CI's), musl, free-threaded builds, subinterpreters; on arm64,
   anything beyond the integration tests that CI runs there.
 - A target that replaces its program without changing process id (`exec`): the session
   keeps its identity while everything read from it changes.
-- Ending a launched session without ending the process (`terminate: false`), and
-  whether debugpy then also ends other processes of the same group; children of a
-  process reached with `debug_attach`, which debugpy may leave waiting for a debugger.
 - Attaching to a process that already listens for a debugger on a network port is left
   out: such a session would have no local process to observe.

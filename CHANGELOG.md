@@ -11,6 +11,25 @@ differs from `__version__` (see `.github/workflows/release.yml`).
 
 ## [Unreleased]
 
+### Fixed
+
+- **After `debug_attach`, the attached process could no longer start Python children.**
+  Each child started with `subprocess`, `multiprocessing`'s spawn or `os.fork` waited
+  forever for a debugger that nobody sent, also after the session was closed, until the
+  process was restarted. Children now run, without a debugger. A process that an earlier
+  version attached to is repaired by attaching to it again with this one.
+- **A probe showed the value of a secret held under a key that is not a plain `str`**: a
+  `bytes` key (`{b"authorization": ...}`) or a member of a `StrEnum`. Such keys are now
+  matched against the redaction list as any other.
+- **A process whose Python was replaced on disk by an upgrade was taken for one that is not
+  Python**: `list_processes` left it out and `attach` refused it. It is listed now, and
+  each capability says that the program is no longer on disk.
+- **With `lldb` and no `gdb` next to the server, `debug_attach` was offered on CPython older
+  than 3.14 and then failed.** Only `gdb` counts now, and the messages name only it.
+- **`get_exception_info` could return the exception of a stop that was already over**, when
+  another call resumed the target meanwhile. It now fails with a message to call again at
+  the next stop, as the other reading tools do.
+
 ## [0.3.1] - 2026-12-23
 
 No code of the server changes in this version, nor do the dependencies `pip` installs with

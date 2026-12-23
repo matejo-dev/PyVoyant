@@ -39,7 +39,7 @@ The `debug` profile (`pyvoyant --profile debug`) is an interactive debugger buil
 debugger, or attach to a running process, then set breakpoints, step, read frames and
 variables and evaluate expressions. It **suspends the target and runs code in it**. It
 needs targets on CPython 3.10 or newer (debugpy's own requirement); attaching to a
-running process needs CPython 3.14 (or gdb or lldb next to the server on older
+running process needs CPython 3.14 (or gdb next to the server on older
 versions) and a target in the server's own container, of the server's own user. The
 observe tools keep working in a debug session; a probe is neither set nor removed while
 the debugger holds the target stopped. debugpy is installed only for this profile (see

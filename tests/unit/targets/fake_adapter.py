@@ -172,6 +172,8 @@ def main(debuggee):
         elif command == "setFunctionBreakpoints":
             respond(request, error="no functions here")
         elif command == "exceptionInfo":
+            if SCENARIO == "runs-on":  # as for "scopes" below
+                event("continued", {"threadId": 1})
             respond(request, {"exceptionId": "Boom", "description": "it broke"})
         elif command == "continue":
             respond(request, error="cannot continue now")
@@ -182,8 +184,9 @@ def main(debuggee):
             event("continued", {"threadId": 1})
             respond(request, {"scopes": []})
         elif command == "evaluate":
-            debuggee[0].kill()  # the process ends, and the adapter does not say so
-            debuggee[0].wait()
+            for process in debuggee:  # a launched one ends, and the adapter does not say so
+                process.kill()
+                process.wait()
             respond(request, {"result": "1"})
         elif command == "pydevdSystemInfo":
             respond(request, {"process": {"pid": RUNS_IN[0]}} if RUNS_IN else {})
