@@ -11,6 +11,17 @@ differs from `__version__` (see `.github/workflows/release.yml`).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-23
+
+If you use `debug_attach`, update: the first fix below is about a process that stays
+damaged after the debugger has left it.
+
+### Changed
+
+- **The documentation was checked against the code and corrected**, the tool contract above
+  all, with the playbook and the descriptions of `list_processes`, `debug_test` and
+  `get_variables`.
+
 ### Fixed
 
 - **After `debug_attach`, the attached process could no longer start Python children.**
@@ -132,7 +143,8 @@ it.
 First release on PyPI: `pip install pyvoyant` (observe profile) or
 `pip install "pyvoyant[debug]"` (debug profile).
 
-[Unreleased]: https://github.com/matejo-dev/PyVoyant/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/matejo-dev/PyVoyant/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/matejo-dev/PyVoyant/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/matejo-dev/PyVoyant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matejo-dev/PyVoyant/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/matejo-dev/PyVoyant/compare/v0.1.1...v0.2.0
