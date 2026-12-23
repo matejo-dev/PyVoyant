@@ -1,5 +1,5 @@
 # The uv that scripts/lock.sh runs, checked against its hashes like every other
-# dependency: the Linux wheels of uv 0.13.14 on PyPI (x86-64 and arm64).
+# dependency: those of all the files PyPI has for this version, as Dependabot writes them.
 uv==0.14.0 \
     --hash=sha256:278b26679b8213678e50c675d44fe374086ae4451c10503021fba1745af1317f \
     --hash=sha256:48006965143d897c13ea391911db5611305bddbfb87cd3703ee5ffe72515a471 \
