@@ -50,7 +50,8 @@ spec:
           drop: ["ALL"]
           add:
             - SYS_PTRACE    # read the memory of another user's process
-            - SYS_CHROOT    # start the target's own interpreter in its filesystem view
+            - SYS_CHROOT    # start the task reader and the probe injector (the target's own
+                            # interpreter, or this one's) in the target's filesystem view
             - SETUID        # ...as the target's user
             - SETGID
             - SETPCAP       # ...holding no capability the target lacks

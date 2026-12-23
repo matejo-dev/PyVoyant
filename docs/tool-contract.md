@@ -45,9 +45,11 @@ What the `observe` promise does **not** say:
   target lacks, no way to gain privilege on exec, an empty environment, and Python's
   isolated mode (see [`list_tasks`](#observe-reading-from-outside)). A helper running
   as root would execute a file planted by the target's user, and one started for a root
-  target could keep a capability the target does not have (measured once).
+  target could keep a capability the target does not have (measured once). The check
+  that the target was built with remote debugging always runs it, also in the case below.
 - On Linux, when the server's own CPython is the target's major and minor version and the
-  server also holds `CAP_SYS_PTRACE`, the task reader and the probe injection run in the
+  server also holds `CAP_SYS_PTRACE` and what the switch needs (`CAP_SYS_CHROOT`,
+  `CAP_SETUID`, `CAP_SETGID`, `CAP_SETPCAP`), the task reader and the probe injection run in the
   **server's own interpreter** instead ([ADR-0006](adr/0006-own-interpreter-acts-on-a-target-of-its-version.md)):
   the launcher makes the same switch into the target's filesystem view, user and groups,
   but keeps `CAP_SYS_PTRACE`, and only it, and runs no program of the target. Where the
@@ -84,11 +86,13 @@ credential sees every session and every capture.
   follows it are not atomic: a process that exits and whose id is reused in between can
   be read once under the old session. A process is only ever signalled through a
   handle that cannot be reused.
-- **Results** are JSON text. Property names are camelCase; `null` properties are
+- **Results** are JSON text, or plain text where a tool returns a single word or message
+  (`"closed"`, `"on"`, the playbook). Property names are camelCase; `null` properties are
   omitted. Enum values are PascalCase words. Times are ISO-8601 in UTC.
 - **Waiting tools** (`set_probe`, `get_captures`, `continue`, `step_*`,
   `wait_for_any_stop`) block until the thing they wait for happens or `timeoutMs`
-  passes. A timeout is a result, not an error.
+  passes. A timeout is a result, not an error. The debugger's own acknowledgement of a
+  `continue` or step has a separate limit of 30 s (see [What ends a debugger](#lifecycle)).
 - **Cancellation.** A client that cancels a call releases the wait and leaves the
   session usable. Cancelling does not undo what was already sent to the target.
 - **Words.** The *helper* is the target's own interpreter, started by the server through
@@ -119,7 +123,9 @@ log only.
 
 ### Paging
 
-Tools that return a list return a page:
+Tools that return a list return a page, except `list_processes`, `list_sessions`,
+`list_breakpoints`, `get_threads`, `get_callstack` and `get_scopes`, which return a plain
+array, and `get_captures`, which has a cursor of its own:
 
 ```json
 { "items": [ ... ], "total": 412, "truncated": true, "nextOffset": 100 }
@@ -159,8 +165,10 @@ reader as `+bigint` (or `-bigint`, not tested). Nothing runs in the target.
 - a value is rendered by value only if its type is *exactly* a built-in one (`int`,
   `float`, `bool`, `None`, `str`, `bytes`, `list`, `tuple`, `dict`, `set`,
   `frozenset`), using that built-in type's own methods; a subclass is treated as any
-  other object. A container is walked element by element under these same rules: its
-  own text rendering, which would call the elements' methods, is never used;
+  other object, with the exceptions below (the standard library's money and time types,
+  and what a subclass of a container holds). A container is walked element by element
+  under these same rules: its own text rendering, which would call the elements' methods,
+  is never used;
 - an `int` beyond 4000 bits shows as `+bigint` or `-bigint`, like `get_stacks` shows
   one too large for its reader; the digits of a smaller one are cut at 200 characters;
 - the standard library's money and time types are rendered by value too
@@ -194,9 +202,12 @@ reader as `+bigint` (or `-bigint`, not tested). Nothing runs in the target.
   taken: audit hooks, signal handlers, finalizers run by the garbage collector. The
   contract cannot prevent that and does not claim to.
 
-**Bounds, both sources:** strings are cut at 200 characters, containers at 10 entries,
-nesting at 2 levels, a frame at 50 variables; a cut is marked. A result larger than
-256 KiB is cut at a whole item and reported as `truncated`.
+**Bounds.** In a probe's captures strings are cut at 200 characters, containers at 10
+entries, nesting at 2 levels. In `get_stacks` the reader decides what it renders, and the
+server cuts the text of each value at 200 characters: seen with py-spy 0.4.4, a string was
+cut at 128 characters, a dict of 30 entries after about 12, while a list of 30 items and a
+deeper nesting came whole. In both, a frame shows at most 50 variables and a cut is marked.
+A result larger than 256 KiB is cut at a whole item and reported as `truncated`.
 
 **Redaction, both sources.** A variable, attribute or dictionary key is redacted when
 its name, lower-cased and with `-` and `_` removed, contains one of the entries of the
@@ -224,8 +235,8 @@ recovered reliably: if a listed name appears anywhere in it, the whole value is 
 | `list_processes` `RO` | `pythonOnly` (true) | Array of `{ pid, parentPid, name, isPython?, user, commandLine? }`. `isPython` is decided from what the process has mapped (an interpreter binary or library), not from its name, so gunicorn and uwsgi workers count, and so does a process whose Python was replaced on disk by an upgrade (reading its stacks and tasks, probes and `debug_attach` are then unavailable, with the reason, until it is restarted). It is absent when the server is not allowed to look (see below); `pythonOnly` leaves out only the processes known not to be Python. `user` is the name the target's own user database gives, or the number when that cannot be read. `commandLine` can contain secrets passed as arguments: it is present only if the server was started with `--allow-command-lines`, in either profile. It is cut at 1000 characters (`...` marks the cut) and absent when unreadable. |
 | `attach` `I` | `pid` | `SessionInfo`. Opens a session on a running Python process and reports what it supports. **Does not touch the process**: no ptrace attach, no injection. Called again for a process that already has a session, it returns that session, with its `capabilities` as last checked: `session_status` checks them again. |
 | `list_sessions` `RO` | none | Array of `SessionInfo` without `capabilities`. |
-| `session_status` `RO` | `sessionId?` | `SessionInfo`, with `capabilities` checked again now. |
-| `close_session` `D` | `sessionId?`, `terminate?` (bool) | `"closed"`, or a message naming the probes that could not be removed yet (see [Probe lifecycle](#probe-lifecycle)) and when they end on their own. Detaches the debugger if one is attached. A process the server **launched** is killed; a process it attached to keeps running. `terminate` overrides either default and is rejected in the `observe` profile. |
+| `session_status` `RO` | `sessionId?` | `SessionInfo`, with `capabilities` checked again now (of an exited process, as last checked). |
+| `close_session` `D` | `sessionId?`, `terminate?` (bool) | `"closed"`, or a message naming the probes that could not be removed yet (see [Probe lifecycle](#probe-lifecycle)) and when they end on their own. Detaches the debugger if one is attached. A process the server **launched** is killed, with its process group (on Windows, with every process it started: from debugpy's source), and so is a child process that `set_auto_attach` made a session of; a process it attached to keeps running. `terminate=true` ends that one too; `terminate=false` is refused for a launched one. Both are rejected in the `observe` profile. |
 
 **When the server cannot tell** (`tests/integration`), it says "unknown" rather than
 guessing:
@@ -255,6 +266,7 @@ guessing:
 ```
 
 - `mode` is `Observe` (no debugger attached) or `Debug`.
+- `python.version` is absent until a read of the target has worked.
 - `state` is `Starting`, `Running`, `Stopped`, `Exited` or `Faulted`. `Running` means
   "not stopped by this server": a deadlocked process is `Running`. An `Observe` session
   is only ever `Running` or `Exited`. `stop` (`{ file?, line?, reason?, threadId? }`)
@@ -284,8 +296,8 @@ Yama module restricts tracing, the server must hold `CAP_SYS_PTRACE` (the proces
 injects the debugger is never the target's ancestor; with `ptrace_scope` 3 nothing may
 attach). The `reason` is the
 error text `debug_attach` would return. Whether the target has remote debugging
-switched off cannot be told beforehand: that attempt fails at once (see the notes under
-[Lifecycle](#lifecycle)).
+switched off is not part of this check (`probes` says so when it is): that attempt
+fails at once (see the notes under [Lifecycle](#lifecycle)).
 
 All of this is measured with the server in the target's process-id namespace (a
 sidecar sharing it). A server that sees the target under a different process id, as from
@@ -316,14 +328,15 @@ interpreter, started as the helper with `-I` and nothing to inject:
 `sys.is_remote_debug_enabled()` there reflects how it was built. A CPython 3.14.10 built
 `--without-remote-debug` (measured once, outside CI) was reported with `probes`
 unavailable (`Line probes need remote debugging: the target's interpreter was built
-without remote debugging`), its asyncio tasks still readable, and a `debug_attach` that
-names the same cause; the helper's exit codes are unit-tested in `tests/unit/test_probes.py`.
+without remote debugging (--without-remote-debug).`), its asyncio tasks still readable,
+and a `debug_attach` that names the same cause; the helper's exit codes are unit-tested in `tests/unit/test_probes.py`.
 `set_probe` decides on the `probes` capability of the session. One stored as unavailable
 (by `attach`, say) is checked again first, and the result is stored: a reason that has
 passed since does not refuse the probe, and a refusal carries the reason true now, as
 `session_status` would report it (`tests/unit/test_probes.py`, the capability refused at
 `attach`). One stored as available is not checked again: an install that cannot be made
-ends the probe as `Failed`, with its reason.
+ends the probe as `Failed`, with its reason, or, when the request could not even be handed
+over, is an error result.
 
 Kubernetes, from the Pod Security Standards: the *Baseline* profile
 allows `SYS_CHROOT` but not `SYS_PTRACE`; *Restricted* drops every capability. Under
@@ -339,8 +352,8 @@ thread).
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `get_stacks` `RO` | `locals` (false), `thread?` (name or `osThreadId`), `maxFrames` (50; 20 with `locals`), `max` (200), `offset` (0), `sessionId?` | A page of threads `{ osThreadId?, name?, idle?, holdsGil, frames[], framesTruncated? }` plus `readAt`. Each frame is `{ function, file, line, locals?, localsTruncated? }`, innermost first. With `locals`, a frame carries its arguments and local variables, in the reader's order, as `{ name, value, argument? }` under the [value rules](#values-read-from-a-target). `idle` is absent when `osThreadId` is (see [Targets and sessions](#targets-and-sessions-both-profiles)). |
-| `list_tasks` `RO` | `max` (500), `offset` (0), `groupBy?` (`"stack"`), `function?`, `sessionId?` | A page of asyncio tasks `{ taskId, name?, osThreadId?, coroutineStack[], coroutineStackTruncated?, awaitedBy[], awaitedByTruncated? }` plus `readAt`. `taskId` is a hexadecimal string. `coroutineStack` is the task's own chain of coroutines (`{ function, file, line }`, innermost first, at most 50); `awaitedBy` lists the `taskId` of whatever waits for this one (at most 1000): a task or, from CPython 3.14.11, the future that `gather` creates, which has an entry of its own (named `Future-<taskId>`, with an empty `coroutineStack`) awaited by the task that called `gather`. **Only the tasks of the event loop on the main thread** are listed (see below). The graph can be rebuilt from one page, not across pages; it is not always a tree (cycles are possible: two tasks awaiting each other are each listed as awaited by the other; a waiter that is a bare future with no entry of its own was not seen with `gather` (`tests/integration`), `shield` or `wait_for`, and stays **to verify**: `tests/unit/test_tasks.py`). A target that never imported asyncio has no tasks: the page is empty. With `groupBy` or `function`, see [Grouped view and filter](#grouped-view-and-filter-list_tasks). CPython 3.14+. |
+| `get_stacks` `RO` | `locals` (false), `thread?` (name or `osThreadId`, as a string), `maxFrames` (50; 20 with `locals`), `max` (200), `offset` (0), `sessionId?` | A page of threads `{ osThreadId?, name?, idle?, holdsGil, frames[], framesTruncated? }` plus `readAt`. Each frame is `{ function, file, line, locals?, localsTruncated? }`, innermost first. With `locals`, a frame carries its arguments and local variables, in the reader's order, as `{ name, value, argument? }` under the [value rules](#values-read-from-a-target). `idle` is absent when `osThreadId` is (see [Targets and sessions](#targets-and-sessions-both-profiles)). |
+| `list_tasks` `RO` | `max` (500), `offset` (0), `groupBy?` (`"stack"`), `function?` (at most 300 characters), `sessionId?` | A page of asyncio tasks `{ taskId, name?, osThreadId?, coroutineStack[], coroutineStackTruncated?, awaitedBy[], awaitedByTruncated? }` plus `readAt`. `taskId` is a hexadecimal string. `coroutineStack` is the task's own chain of coroutines (`{ function, file, line }`, innermost first, at most 50); `awaitedBy` lists the `taskId` of whatever waits for this one (at most 1000): a task or, from CPython 3.14.11, the future that `gather` creates, which has an entry of its own (named `Future-<taskId>`, with an empty `coroutineStack`) awaited by the task that called `gather`. **Only the tasks of the event loop on the main thread** are listed (see below). The graph can be rebuilt from one page, not across pages; it is not always a tree (cycles are possible: two tasks awaiting each other are each listed as awaited by the other; a waiter that is a bare future with no entry of its own was not seen with `gather` (`tests/integration`), `shield` or `wait_for`, and stays **to verify**: `tests/unit/test_tasks.py`). A target that never imported asyncio has no tasks: the page is empty. With `groupBy` or `function`, see [Grouped view and filter](#grouped-view-and-filter-list_tasks). CPython 3.14+. |
 
 - Because the target is not stopped, a thread that is running can be read mid-change:
   a frame can be missing or stale, and a read can fail and is then retried. On the hung
@@ -406,8 +419,9 @@ thread).
   (see below).
 - A result is cut at a whole item to stay within 256 KiB; a single item larger than
   that is refused with what to narrow, not returned.
-- Each of the following has a test: a target in another user namespace is refused (its
-  capabilities would otherwise be granted in the server's namespace); the target's
+- The following hold, most of them with a test (`tests/unit/test_peer.py`,
+  `tests/unit/test_peer_switch.py`, `tests/unit/test_tasks.py`): a target in another user
+  namespace is refused (its capabilities would otherwise be granted in the server's namespace); the target's
   program name does not appear in an error; after the switch only modules built into the interpreter can be
   imported; children the helper leaves behind are killed even after it exits; the
   reader's output is bounded to 4 MiB and 20 000 tasks and parsed off the server's
@@ -430,8 +444,8 @@ running test code in place of the reader, for a non-root target and for a root o
   target's helper, stays in the target's filesystem: a file present only in the server's
   container is not visible. Other escape routes were not tried.
 - It runs in the server's network, IPC, UTS and mount namespaces, not the target's.
-  For as long as a read may take (15 seconds), the target's interpreter can use the
-  server's network. In a Kubernetes pod the containers share the network namespace
+  For as long as a read may take (15 seconds, and up to three attempts), the target's
+  interpreter can use the server's network. In a Kubernetes pod the containers share the network namespace
   anyway; between containers that do not, this is a reach the target lacks.
 - The helper can start no process or thread: `RLIMIT_NPROC` is lowered to 1 after the
   user switch, and the fork is refused. Without that, a child the interpreter detached
@@ -503,17 +517,18 @@ a bounded rate. Values assigned by that line are not yet visible.
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `set_probe` | `file`, `content?`, `line?`, `maxCaptures` (20; at most 1000), `intervalMs` (1000; at least 100), `ttlMs` (300000; at most 3600000), `timeoutMs` (10000), `sessionId?` | `ProbeInfo`. |
+| `set_probe` | `file` (at most 4096 characters), `content?` (at most 10,000), `line?`, `maxCaptures` (20; at most 1000), `intervalMs` (1000; at least 100), `ttlMs` (300000; at most 3600000), `timeoutMs` (10000), `sessionId?` | `ProbeInfo`. |
 | `list_probes` `RO` | `max` (200), `offset` (0), `sessionId?` | A page of `ProbeInfo`, including probes that have ended. A page is also cut at a whole probe to stay under 256 KiB, since one `ProbeInfo` can reach tens of kilobytes through `functions`. |
-| `get_captures` `RO` | `probeId?` (omitted: every probe of the session), `afterSeq` (0), `max` (20), `timeoutMs` (0), `sessionId?` | `{ items[], nextSeq, dropped, ended }`: captures with `seq` greater than `afterSeq`, oldest first. `seq` counts across the whole session. With none available and `timeoutMs` greater than 0, blocks until the first one or the timeout. Pass `nextSeq` as the next `afterSeq`. `dropped` counts captures matching the request that were taken after `afterSeq` and are no longer held. `ended` is true when every probe the request covers has ended and nothing more will arrive: stop asking. |
+| `get_captures` `RO` | `probeId?` (omitted: every probe of the session), `afterSeq` (0), `max` (20), `timeoutMs` (0), `sessionId?` | `{ items[], nextSeq, dropped, ended }`: captures with `seq` greater than `afterSeq`, oldest first. `seq` counts across the whole session. With none available and `timeoutMs` (at most 600000) greater than 0, blocks until the first one, the end of every probe the request covers, or the timeout; it returns at once when `dropped` is not 0. Pass `nextSeq` as the next `afterSeq`. `dropped` counts captures matching the request that were taken after `afterSeq` and are no longer held. `ended` is true when every probe the request covers has ended and nothing more will arrive: stop asking. |
 | `remove_probe` `I` | `probeId`, `sessionId?` | `ProbeInfo`. Captures already taken stay readable until the session is closed. |
 
 **Choosing the line.** `file` is matched only against the source paths of code the
 target has loaded: either the full path as the target sees it, or a suffix made of whole
 path components (`orders/api.py` matches `/srv/orders/api.py`, not `/srv/reorders/api.py`).
 No other file is ever opened. Prefer `content` (the source text of the line): the line
-is found by matching it in the target's own copy of that file, and `line` (1-based)
-then only picks between several matches. Without `content`, `line` is required.
+is found by matching it in the target's own copy of that file, whole and without the blanks
+around it, and `line` (1-based) then only picks the nearest of several matches. Without
+`content`, `line` is required.
 
 All of this is decided **inside the target, during the install**, not by the server.
 The server cannot tell which file a suffix such as `orders/api.py` names without asking
@@ -655,8 +670,8 @@ sessions.
   2–3 ms among 11 000 objects tracked by the garbage collector, 46–55 ms among 1
   million, 124–148 ms among 3 million; 12–23 ms for the integration target.
 - *Exact limits under concurrency.* A thread that reaches the probed line while another
-  is deciding skips that capture instead of waiting, so no thread of the target ever
-  waits for the probe (unit-tested).
+  is deciding skips that capture instead of waiting (unit-tested). A thread that takes a
+  capture can wait briefly for the probe's own lock while it records it.
 - *Not inherited* is also tested in the test process on CPython 3.12+ (a child forked
   with a probe armed has no tool id, probe or callback left).
 - Code that runs inside a `sys.monitoring` callback produces no event for any other tool
@@ -797,7 +812,7 @@ what is still **to verify** is marked where it applies.
 |---|---|---|
 | `debug_launch` | `program` (path to a `.py`) or `module` (as for `python -m`), `args?`, `cwd?` (the program's folder, or the server's for a module), `env?`, `python?` (the interpreter to run; default: `python3` on the server's `PATH`), `stopAtEntry` (false) | `SessionInfo` with `mode: "Debug"`. A failed launch leaves no session behind. |
 | `debug_attach` | `pid`, `timeoutMs` (10000) | `SessionInfo`. Attaches the debugger to a running process, creating its session or turning its `Observe` session into a `Debug` one; probes already armed keep working. The process keeps running if the debugger is later detached. See the limits below. |
-| `debug_test` | `target` (a pytest node id or path), `args?`, `cwd?`, `python?`, `timeoutMs` (120000) | `SessionInfo` of the test run, started under the debugger. Fails at once, with the end of the output, if the run exits before the debugger is attached. Parallel test runs are not supported. |
+| `debug_test` | `target` (a pytest node id or path), `args?`, `cwd?`, `python?`, `timeoutMs` (120000) | `SessionInfo` of the test run, started under the debugger. `python` must have pytest installed. Fails at once, with the end of the output, if the run exits before the debugger is attached; not reaching the first line within `timeoutMs` is an error too, and leaves no session. Parallel test runs are not supported. |
 | `restart_debugging` `D` | `sessionId?` | `SessionInfo`. Ends the process and launches it again with the same program, arguments and `env`; keeps the session id and breakpoints, with a new `pid` and `startedAt`. Probes of the old process end as `TargetExited`; their captures stay readable. Done by the server: debugpy offers no restart. Launched sessions only. If the relaunch fails the session is left `Exited`. |
 | `set_auto_attach` `I` | `enabled` | Child processes of a **launched** process become sessions of their own. Off by default. Turning it on is refused, with the reason, unless the server was started with `--allow-auto-attach` (an option the `observe` profile refuses): it opens debugpy's unauthenticated listener, and what widens exposure is chosen when the server starts ([ADR-0001](adr/0001-one-server-profile-gated-capabilities.md)). Turning it off always works. Returns `"on"` or `"off"`. For a process reached with `debug_attach`, debugpy does not report children: they run without a debugger (see the limits below). |
 | `get_output` `RO` | `maxChars` (10000), `sessionId?` | `{ text, truncated, state, exitCode? }`: the most recent stdout/stderr of a launched process, from a bounded buffer of 64 KiB. |
@@ -860,8 +875,8 @@ Limits of `debug_attach`:
   cause, and `/bin/false` for `debug_test` waits 60 s.
 - A launched program gets the server's environment plus `env`, and runs with
   `justMyCode` off: stepping and exception stops also go into the standard library.
-- `get_output` is built for launched processes. For an attached one the server does
-  not ask debugpy to copy the output, so it goes where it always went, and debugpy's
+- `get_output` keeps the last 65,536 characters of a launched process's output. For an
+  attached one the server does not ask debugpy to copy the output, so it goes where it always went, and debugpy's
   default copies none of it: `get_output` stayed empty while the attached process
   printed (`tests/unit/test_debug_profile.py`).
 - `close_session(terminate=false)` on a launched session is refused: debugpy ends a
@@ -889,8 +904,9 @@ on a session that is gone:
   that session at once, with an error saying the session was closed or restarted.
 - A request the debugger does not answer within 30 s (an `evaluate` that never returns,
   say) is a fault: the server closes the adapter and the session becomes `Faulted`,
-  with a message. A launched process ends with its adapter; an attached one keeps
-  running. Without this, a 40 MB `evaluate` result would leave the session `Stopped`
+  with a message, and `debug_attach` returns that same session until `close_session` ends
+  it. A launched process ends with its adapter; an attached one keeps running. Without
+  this, a 40 MB `evaluate` result would leave the session `Stopped`
   with every later request timing out.
 - When an attached target's adapter dies while the target is stopped, the target runs
   again, and the session becomes `Faulted` with a message
@@ -906,8 +922,9 @@ on a session that is gone:
   That interpreter must be a `python` binary.
 - On CPython 3.14 `debug_attach` returns `Running` in about one second, with nothing
   but the target's interpreter; detaching (`close_session`) leaves the process running.
-  It works the same from a root server container without `CAP_SYS_PTRACE`, on a target
-  of the same user in that container (`tests/integration`). debugpy prints its
+  Where Yama does not restrict tracing, it works the same from a root server container
+  without `CAP_SYS_PTRACE`, on a target of the same user in that container
+  (`tests/integration`). debugpy prints its
   frozen-modules warning on the attached target's own stderr.
 - A target started with `PYTHON_DISABLE_REMOTE_DEBUG=1` fails in about one second:
   debugpy's injector prints that remote debugging is not enabled and then tries `gdb`.
@@ -929,7 +946,7 @@ on a session that is gone:
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `set_breakpoint` | `file`, `content?`, `line?`, `condition?`, `hitCondition?`, `logMessage?`, `sessionId?` | `{ id, verified, file, line }`. The server reads `file`, a path on disk (see below), and picks the line: with `content`, the lines equal to it (ignoring surrounding blanks), or else the lines containing it, `line` then choosing the nearest; without it, `line`. The code need not be loaded yet. |
+| `set_breakpoint` | `file`, `content?`, `line?`, `condition?`, `hitCondition?`, `logMessage?`, `sessionId?` | `{ id, verified, file, line }`. The server reads `file`, a path on disk (see below), and picks the line: with `content`, the lines equal to it (ignoring surrounding blanks), or else the lines containing it, `line` then choosing the nearest; without it, `line` (the file is read in this case too). The code need not be loaded yet. |
 | `set_function_breakpoint` | `functionName` (a bare name), `condition?`, `hitCondition?`, `sessionId?` | `{ id, functionName }`. Stops in every function with that name. There is no `verified`: debugpy reports every name as verified, including one that exists nowhere, so a mistyped name is only noticed by never stopping. |
 | `set_exception_breakpoints` `I` | `filters` (`raised`, `uncaught`, `userUnhandled`), `sessionId?` | `"ok"`. An empty list disables them. |
 | `list_breakpoints` `RO` | `sessionId?` | Array of source and function breakpoints. |
@@ -966,10 +983,10 @@ Breakpoint ids are assigned by the server, shared by both kinds, and stable acro
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `continue` | `timeoutMs` (30000), `sessionId?` | `StopOutcome`: `{ state, stop?, exitCode?, message? }`. Resumes **every** thread (measured). debugpy 1.8.22 resumes one thread alone only when the client asks with `singleThread` and has turned off its default of stopping every thread together (`stopAllThreadsOnSuspend`); the server does neither (from its source). Blocks until the next stop, the exit (`Exited`), a lost debugger connection (`Faulted`) or the timeout (`Running`). |
+| `continue` | `timeoutMs` (30000), `sessionId?` | `StopOutcome`: `{ state, stop?, exitCode?, message? }`. Refused unless the target is stopped. Resumes **every** thread (measured). debugpy 1.8.22 resumes one thread alone only when the client asks with `singleThread` and has turned off its default of stopping every thread together (`stopAllThreadsOnSuspend`); the server does neither (from its source). Blocks until the next stop, the exit (`Exited`), a lost debugger connection (`Faulted`) or the timeout (`Running`). |
 | `step_over`, `step_into`, `step_out` | `threadId?` (the thread of the last stop), `timeoutMs` (30000), `sessionId?` | `StopOutcome`. |
-| `pause` `I` | `sessionId?` | `"pausing"`. Stops every thread. Best-effort. |
-| `wait_for_any_stop` | `timeoutMs` (30000) | `{ sessionId, state, stop?, exitCode?, message? }` for the first session with an event nobody was waiting for, or `{ "timedOut": true }`. A reported event is consumed; events that are no longer true are skipped. |
+| `pause` `I` | `sessionId?` | `"pausing"`. Refused unless the target is running. Stops every thread. Best-effort. |
+| `wait_for_any_stop` | `timeoutMs` (30000) | `{ sessionId, state, stop?, exitCode?, message? }` for the first session with an event nobody was waiting for (a stop, the exit, or a lost debugger: `Faulted`), or `{ "timedOut": true }`. A reported event is consumed; events that are no longer true are skipped. |
 
 Only one resume may be in flight per session.
 
@@ -981,6 +998,8 @@ Only one resume may be in flight per session.
 - With `sessionId` omitted, the debug default-session rule applies to these tools too:
   the most recently stopped session, and an error naming the sessions when none has
   stopped yet.
+- `exitCode` is debugpy's: a program killed by a signal is reported as 256 minus the
+  signal's number (SIGKILL as 247, seen once on Linux).
 - A `continue` that times out returns `Running` with a message that points to
   `wait_for_any_stop`, which then reports the stop. A process that ends while nobody
   waits is reported there as `Exited` with its exit code.
@@ -992,7 +1011,7 @@ Only one resume may be in flight per session.
 | `get_threads` `RO` | `sessionId?` | Array of `{ id, name }`: the debugger's thread ids. |
 | `get_callstack` `RO` | `threadId?`, `startFrame` (0), `levels` (20), `sessionId?` | Array of `{ id, function, file?, line? }`; `id` is the `frameId` for the tools below. |
 | `get_scopes` `RO` | `frameId`, `sessionId?` | Array of `{ name, variablesReference }`. |
-| `get_variables` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A page of `{ name, value, type, variablesReference }`. Paged by the server: debugpy ignores paging and returns at most the first 100 items of a collection. Later items are reached with `evaluate` and a slice. |
+| `get_variables` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A page of `{ name, value, type, variablesReference }`. Paged by the server: debugpy ignores paging and cuts a large collection itself (of 1000 items it returned the first 100 of a list and the first 500 of a dict). Later items are reached with `evaluate`: a slice of a sequence, `list(d)[500:]` for a dict or a set. |
 | `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl`), `sessionId?` | `{ result, type, variablesReference }`. **Runs code in the target.** |
 | `get_exception_info` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception, otherwise `null`. |
 
@@ -1015,17 +1034,19 @@ and locations.
 - An expression that fails in the target (a `NameError`, say) is not an error result:
   `evaluate` returns `{ error }` with the target's message, because the call itself
   worked.
-- When the standard library is frozen (CPython 3.11 and later, by default), debugpy
-  prints at start, on the program's stderr, a warning that frozen modules may make it
-  miss breakpoints (the condition is from debugpy's source, `pydevd_file_utils.py`). It
-  appears in `get_output`; breakpoints in the program were not missed.
+- When the standard library is frozen (CPython 3.11 and later, by default), debugpy warns
+  that frozen modules may make it miss breakpoints (the condition is from debugpy's
+  source, `pydevd_file_utils.py`). An attached process prints the warning on its own
+  stderr; for a launched one it was not in `get_output`, at the entry or at the exit
+  (CPython 3.14, once). Breakpoints in the program were not missed.
 - `get_stacks` and `list_tasks` read a target held stopped by the debugger (3.14 for
   `list_tasks`).
 - `evaluate` takes `context` `repl`, `watch` or `hover`, not `clipboard`: in that context
   debugpy does not shorten a value, and a result of tens of megabytes jams debugpy in
   the target. A `result` longer than 32768 characters is cut and the answer carries
   `truncated: true`.
-- After an `evaluate`, `get_variables` reads values again (the expression may have
+- `get_variables` on the same reference answers from what it read before, for as long as the
+  target stays stopped. After an `evaluate` it reads values again (the expression may have
   changed them): a list appended to by `evaluate` is shown with the new item.
 - What a call reads while the target resumes (another call's `continue` or step) is not
   returned: the call fails with a message to call again at the next stop, and the
@@ -1073,6 +1094,8 @@ the target stopped and returns the frame ids that `get_scopes`, `get_variables` 
 
 ### Differences from ClrVoyant
 
+The main ones:
+
 | Here | ClrVoyant | Why |
 |---|---|---|
 | `attach`, `session_status`, `close_session`, `get_instructions` | `debug_status`, `debug_stop`, `get_debug_instructions`; no session without a debugger | A session exists without a debugger. |
@@ -1088,6 +1111,9 @@ the target stopped and returns the frame ids that `get_scopes`, `get_variables` 
 | One `list_tasks`, usable while running, in `observe` | Four task tools, target stopped | The reader returns the whole graph in one read. |
 | No `list_methods` | `list_methods` | Python source is available to read. |
 | `remove_breakpoint` takes `id` | `bpId` | Same name as the field that returns it. |
+| `debug_attach` can return a session with `debuggerPending` | Not present | The debugger loads only when the target's main thread runs Python. |
+| `set_auto_attach` needs `--allow-auto-attach` at the start of the server | No option | It opens debugpy's unauthenticated listener. |
+| `raised`, `uncaught` and `userUnhandled` exception filters | `all`, `user-unhandled` | What debugpy offers. |
 
 Values shown by `get_variables`, `evaluate` and `get_exception_info` are rendered by the
 debugger, which calls the target's own `__repr__`, property getters and `__str__`: the

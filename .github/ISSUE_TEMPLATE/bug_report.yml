@@ -24,10 +24,10 @@ body:
     validations:
       required: true
   - type: input
-    id: commit
+    id: version
     attributes:
-      label: Commit
-      description: The output of `git rev-parse --short HEAD`.
+      label: Version
+      description: The output of `pyvoyant --version`, or of `git rev-parse --short HEAD` if you run a checkout.
     validations:
       required: true
   - type: input

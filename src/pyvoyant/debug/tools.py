@@ -381,7 +381,9 @@ def register(server: MCPServer, sessions: SessionManager, hub: Hub) -> None:
                 "Default: python3 (python on Windows)."
             ),
         ] = None,
-        timeoutMs: TimeoutMs = 120000,
+        timeoutMs: Annotated[
+            int, Field(description="How long the run may take to reach its first line, in milliseconds.")
+        ] = 120000,
     ) -> dict[str, Any]:
         """Runs pytest under the debugger and returns its session stopped at entry.
 
@@ -714,8 +716,8 @@ def register(server: MCPServer, sessions: SessionManager, hub: Hub) -> None:
 
         Showing a value calls the target's own __repr__, and expanding an object calls its
         property getters: code of the target runs, and can change its state. The debugger
-        returns at most the first 100 items of a collection: reach later ones with evaluate
-        and a slice.
+        returns only the first items of a large collection (100 of a list): reach later ones
+        with evaluate and a slice, list(d)[500:] for a dict or a set.
         """
         _, debugger = debugging(sessionId)
         found = await debugger.variables(variablesReference)

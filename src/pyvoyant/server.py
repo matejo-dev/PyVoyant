@@ -158,9 +158,10 @@ def build_server(
         isPython is decided from what a process has mapped, not from its name: on
         Windows a venv's python.exe is a launcher whose child is the interpreter, and
         only the child is Python. It is absent when this server is not allowed to look
-        at the process (another user's without CAP_SYS_PTRACE; on Windows another
-        user's, or an elevated one): such a process is still listed, and attach will say
-        what is missing. Command lines can contain secrets: they are included only if
+        at the process (another user's without CAP_SYS_PTRACE; on Windows an elevated
+        one): such a process is still listed, and attach will say what is missing.
+        Processes Windows does not let this server open, as other users' usually are,
+        are not listed. Command lines can contain secrets: they are included only if
         the server was started with the option that allows it.
         """
         found = []
