@@ -11,6 +11,26 @@ differs from `__version__` (see `.github/workflows/release.yml`).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+No code of the server changes in this version, nor do the dependencies `pip` installs with
+it.
+
+### Changed
+
+- **The README links the two articles about PyVoyant**, and says precisely what a probe
+  does not run in the target: the code of the target's own classes (no `__repr__`,
+  property or method).
+- **The locked dependencies are updated**, for who installs from `requirements.txt` or
+  builds the Kubernetes sidecar image: `sse-starlette` 4.0.1, `uvicorn` 0.58.0,
+  `opentelemetry-api` 1.46.2 and `python-multipart` 0.0.36.
+
+### Fixed
+
+- **The Kubernetes example said that the sidecar's CPython does not have to match the
+  target's.** Where the node's kernel restricts tracing, listing tasks and probes need the
+  same major and minor version ([ADR-0006](docs/adr/0006-own-interpreter-acts-on-a-target-of-its-version.md)).
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
