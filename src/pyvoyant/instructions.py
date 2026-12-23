@@ -44,9 +44,10 @@ GOTCHAS
   list_probes first: a Pending probe is not installed; an Armed one captures at most
   once per intervalMs, in this process only, until maxCaptures or expiresAt, and is
   silent once its code was reloaded. `dropped` counts captures taken and gone.
-- Values are text rendered from memory: str and int by value, dict/list/tuple as one
-  string, any other object as `<Type at 0x...>`. Names that look like secrets
-  (password, token, ...) are replaced by "<redacted>"; that is best-effort, by name only.
+- Values in get_stacks are text rendered from memory: numbers, bool, None and str by
+  value, dict/list/tuple as one string, any other object as `<Type at 0x...>`. Names that
+  look like secrets (password, token, ...) are replaced by "<redacted>"; that is
+  best-effort, by name only.
 - `idle` is absent when the reader cannot tell (CPython 3.9): read the
   frames instead. `isPython` is absent when this server may not inspect a process.
 - With several sessions open, pass sessionId: there is no default among them.
@@ -83,7 +84,7 @@ TYPICAL LOOP
    debug_attach(pid); it must run as this server's user, in its container (attach(pid)
    first: capabilities.debugger says why not).
 2. set_breakpoint(file, content=<source text of the line>): prefer content over line, it
-   survives miscounts. set_function_breakpoint(name) stops in every function with that
+   survives miscounts. set_function_breakpoint(functionName) stops in every function with that
    bare name. set_exception_breakpoints(["uncaught"]) stops where an error escapes.
 3. continue: BLOCKS until the next stop, the exit or timeoutMs, and returns where it
    stopped. So do step_over / step_into / step_out. No separate wait after them.
@@ -101,8 +102,9 @@ GOTCHAS
 - threadId is the debugger's id (from a stop or get_threads), not get_stacks' osThreadId.
 - continue resumes every thread. pause is best-effort; the stop it causes is reported by
   wait_for_any_stop, as is any stop that happens while no continue/step was waiting.
-- get_variables shows at most the first 100 items of a collection: evaluate a slice for
-  more. Values are the debugger's rendering and are NOT redacted.
+- get_variables shows only the first items of a large collection (100 of a list): evaluate
+  a slice for more, list(d)[500:] for a dict or a set. Values are the debugger's
+  rendering and are NOT redacted.
 - With several sessions, an omitted sessionId means the session that stopped most
   recently; pass it to be sure.
 - get_stacks and list_tasks work stopped or running, not once the process exited. Line probes

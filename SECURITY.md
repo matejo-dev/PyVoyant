@@ -12,12 +12,13 @@ The project is **alpha**. In its default `observe` profile the server
 and asyncio tasks from a target's memory; it suspends nothing. Its one injection is for
 line probes: a small loader, scheduled with `sys.remote_exec`, that runs the probe agent
 ([src/pyvoyant/agent.py](src/pyvoyant/agent.py)) inside the target, as the target's own
-code. The agent imports only the standard library and calls no method of a captured
-value. Requests and captures pass through a directory in the target's `/tmp` with a
-random name per session, owned by the target's user with owner-only access; the server
+code. The agent imports only the standard library and runs no Python code of a captured
+value: it reads it with the methods of the built-in types. Requests and captures pass
+through a directory in the target's `/tmp` with a random name per session, owned by the target's user with owner-only access; the server
 reads back what it finds there as untrusted, without following links. To list tasks,
 and to schedule the loader, the server runs code next to the target. When its own
-CPython is the target's version and it holds `CAP_SYS_PTRACE`, that code runs in the
+CPython is the target's version and it holds `CAP_SYS_PTRACE` and what the switch below
+needs, that code runs in the
 server's own interpreter, switched to the target's filesystem view and user and holding
 `CAP_SYS_PTRACE` alone: it reads the target's memory as py-spy does, so a flaw in
 CPython's reader that a hostile target could exploit would give it that capability

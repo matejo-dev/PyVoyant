@@ -1,8 +1,9 @@
 # Third-party notices
 
 PyVoyant does not copy third-party source code into this repository. It depends on the
-packages below, installed from PyPI at the exact versions and hashes in
-[requirements.txt](requirements.txt) (debugpy: [requirements-debug.txt](requirements-debug.txt)).
+packages below, installed from PyPI at the exact versions named here, which
+[pyproject.toml](pyproject.toml) pins. An install from [requirements.txt](requirements.txt)
+(debugpy: [requirements-debug.txt](requirements-debug.txt)) also checks their hashes.
 They are listed here because the server runs them or relies on them for what it reports.
 
 ## py-spy 0.4.4

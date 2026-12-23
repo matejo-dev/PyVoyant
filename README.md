@@ -53,7 +53,8 @@ and `CAP_SYS_PTRACE` is needed; there, listing tasks and line probes also need t
 server to run the target's CPython version (3.14), so that it reads with its own
 interpreter ([ADR-0006](https://github.com/matejo-dev/PyVoyant/blob/main/docs/adr/0006-own-interpreter-acts-on-a-target-of-its-version.md)).
 CI runs on such hosts. Listing tasks also needs a server running as root
-with `CAP_SYS_CHROOT`: it starts the target's own interpreter as the target's user, in
+with `CAP_SYS_CHROOT`, and `CAP_SETUID`, `CAP_SETGID` and `CAP_SETPCAP` for a target of
+another user: it starts the target's own interpreter as the target's user, in
 the target's filesystem view; line probes need the same, plus a target that has not
 disabled remote debugging and, for a target of another user, `CAP_CHOWN`, `CAP_FOWNER` and
 `CAP_DAC_OVERRIDE` (all in Docker's default set). Without these it still starts and tells you what is

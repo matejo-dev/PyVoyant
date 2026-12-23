@@ -44,8 +44,8 @@ to the server through an in-memory MCP client. They need Linux: some build links
 pipes. A few start processes as another user and switch to them the way the server
 does; they need root and `CAP_SYS_PTRACE`, hence the flag, and are skipped without it.
 
-On Windows, `python -m pytest` in an environment with `requirements-dev.txt` installed
-runs the rest, with `tests/unit/test_winapi.py` and `tests/unit/test_windows_live.py`,
+On Windows, `python -m pytest` in an environment with `requirements-dev.txt` and then the
+package itself installed (`pip install --no-deps --no-build-isolation .`) runs the rest, with `tests/unit/test_winapi.py` and `tests/unit/test_windows_live.py`,
 which drive real processes of your user, the debugger included. The modules built on
 Linux mechanisms are not collected there (`tests/unit/conftest.py`).
 
